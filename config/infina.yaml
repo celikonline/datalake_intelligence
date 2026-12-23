@@ -1,0 +1,59 @@
+# Infina ürün bağlantıları.
+#
+# DİKKAT: Hangi ürünün hangi varlığın sahibi olduğu bir VARSAYIMDIR; Infina'nın
+# yayımlanmış API sözleşmesi elde edilince doğrulanmalıdır. Yalnız bu dosya değişir.
+#
+# mode:
+#   disabled  Bağlantı yok. LAKE_DEMO=true ise yerine sentetik veri üretilir.
+#   rest      Aşağıdaki rest bölümüyle API'den okunur.
+#   file      <LAKE_DATA_DIR>/inbox/<kaynak>/<varlık>.csv|json|jsonl tam dökümü okunur.
+#   push      Kaynak olay gönderir (POST /api/v1/events veya Kafka); çekme yapılmaz.
+#
+# Sırlar buraya yazılmaz; *_env alanları ortam değişkeni adını taşır.
+#
+# REST örneği:
+#   mode: rest
+#   rest:
+#     base_url_env: INFINA_TRADE_URL
+#     auth: {type: bearer, secret_env: INFINA_TRADE_TOKEN}   # bearer | header | basic
+#     entities:
+#       order:
+#         path: /orders
+#         items: data.items          # yanıt içindeki liste; kök listeyse boş bırakın
+#         page_param: page           # sayfalama yoksa kaldırın
+#         page_size_param: pageSize
+#         page_size: 500
+#         complete: true             # yanıt tam liste mi? true ise eksik kayıt = silme
+#         map: {order_no: orderId, account_no: account.no, side: side}
+#         values: {side: {B: ALIS, S: SATIS}}
+sources:
+  infleks_operasyon:
+    label: Infleks Operasyon
+    mode: disabled
+    entities: [customer, account, transaction, employee, ledger_entry]
+    event_secret_env: INFLEKS_OPERASYON_EVENT_SECRET
+  infleks_varlik:
+    label: Infleks Varlık
+    mode: disabled
+    entities: [portfolio, position]
+    event_secret_env: INFLEKS_VARLIK_EVENT_SECRET
+  trade:
+    label: Trade
+    mode: disabled
+    entities: [order]
+    event_secret_env: TRADE_EVENT_SECRET
+  pys:
+    label: PYŞ
+    mode: disabled
+    entities: [fund, fund_valuation, risk_event]
+    event_secret_env: PYS_EVENT_SECRET
+  d_light:
+    label: D-Light
+    mode: disabled
+    entities: [crm_activity]
+    event_secret_env: D_LIGHT_EVENT_SECRET
+  bulletin:
+    label: Bulletin
+    mode: disabled
+    entities: [instrument, price]
+    event_secret_env: BULLETIN_EVENT_SECRET

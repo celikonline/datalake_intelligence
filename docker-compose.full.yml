@@ -1,0 +1,227 @@
+# Tam yığın. Spark, MLflow ve K3s "ml" profilindedir; scripts/stack.ps1 açıp kapatır.
+# .env içindeki COMPOSE_FILE bu dosyayı ekler; scripts/setup.ps1 kurar.
+# oom_score_adj: bellek biterse aynı makinedeki DMS yerine bu servisler kapanır.
+# Bütün yönetim arayüzleri yalnız 127.0.0.1'den açılır.
+x-hadoop: &hadoop
+  image: apache/hadoop:3.4.1
+  restart: unless-stopped
+  user: root
+  environment:
+    HADOOP_HEAPSIZE_MAX: 160m
+    HADOOP_CONF_DIR: /conf
+    HADOOP_LOG_DIR: /tmp/logs
+    HADOOP_USER_NAME: lake
+
+services:
+  lake:
+    build: {target: hadoop}
+    image: dinteligence:hadoop
+    stop_grace_period: 100s
+    ulimits: {core: 1}  # 1: çökme dökümü (2 GB) yazılmaz
+    depends_on:
+      hive-metastore: {condition: service_healthy}
+      datanode: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    environment:
+      LAKE_CATALOG: hive
+      HIVE_URI: thrift://hive-metastore:9083
+      HDFS_URI: hdfs://namenode:8020
+      LAKE_CDC: "true"
+      LAKE_SYNC_MINUTES: "0"
+      KAFKA_BOOTSTRAP: kafka:9092
+      OLLAMA_URL: http://ollama:11434
+      WORKER_URL: http://worker:8000
+      LAKE_ALLOWED_HOSTS: localhost,127.0.0.1,lake
+    mem_limit: 1g
+    oom_score_adj: 600
+
+  namenode:
+    <<: *hadoop
+    command: ["bash", "/start.sh", "namenode"]
+    hostname: namenode
+    ports: ["127.0.0.1:9870:9870"]
+    volumes: ["./stack/hadoop/start.sh:/start.sh:ro", "./stack/hadoop/core-site.xml:/conf/core-site.xml:ro", "./stack/hadoop/hdfs-site.xml:/conf/hdfs-site.xml:ro", "namenode:/hadoop"]
+    healthcheck: {test: ["CMD-SHELL", "curl -fs http://localhost:9870/ >/dev/null"], interval: 10s, timeout: 5s, retries: 20}
+    mem_limit: 450m
+    oom_score_adj: 600
+
+  datanode:
+    <<: *hadoop
+    command: ["bash", "/start.sh", "datanode"]
+    hostname: datanode
+    depends_on: {namenode: {condition: service_healthy}}
+    volumes: ["./stack/hadoop/start.sh:/start.sh:ro", "./stack/hadoop/core-site.xml:/conf/core-site.xml:ro", "./stack/hadoop/hdfs-site.xml:/conf/hdfs-site.xml:ro", "datanode:/hadoop"]
+    healthcheck: {test: ["CMD-SHELL", "curl -fs http://localhost:9864/ >/dev/null"], interval: 10s, timeout: 5s, retries: 20}
+    mem_limit: 450m
+    oom_score_adj: 600
+
+  hive-metastore:
+    # 4.x, Spark 3.5'in Hive istemcisinin kullandığı get_table çağrısını kaldırdı.
+    image: apache/hive:3.1.3
+    restart: unless-stopped
+    user: root
+    entrypoint: ["bash", "/start.sh"]
+    depends_on: {datanode: {condition: service_healthy}}
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: derby
+      HADOOP_HEAPSIZE: "300"
+      SERVICE_OPTS: -Xmx300m
+      HADOOP_USER_NAME: lake
+    volumes: ["./stack/hive/start.sh:/start.sh:ro", "./stack/hive/hive-site.xml:/opt/hive/conf/hive-site.xml:ro", "./stack/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro", "metastore:/metastore"]
+    healthcheck: {test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9083'"], interval: 10s, timeout: 5s, retries: 30}
+    mem_limit: 700m
+    oom_score_adj: 600
+
+  spark:
+    profiles: [ml]
+    build: ./stack/spark
+    image: dinteligence-spark:latest
+    restart: unless-stopped
+    depends_on: {hive-metastore: {condition: service_healthy}}
+    environment: {HADOOP_USER_NAME: lake}
+    ports: ["127.0.0.1:4040:4040"]
+    healthcheck: {test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/15002'"], interval: 10s, timeout: 5s, retries: 20}
+    mem_limit: 1300m
+    oom_score_adj: 600
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1GB", "-c", "shared_buffers=64MB"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?scripts/setup.ps1 çalıştırın}
+      CDC_PASSWORD: ${CDC_PASSWORD}
+      SOURCE_PASSWORD: ${SOURCE_PASSWORD}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+    volumes: ["./stack/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro", "postgres:/var/lib/postgresql/data"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "airflow", "-d", "airflow", "-h", "127.0.0.1"], interval: 5s, timeout: 5s, retries: 20}
+    mem_limit: 300m
+    oom_score_adj: 600
+
+  kafka:
+    profiles: !reset []
+    restart: unless-stopped
+    healthcheck: {test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9092'"], interval: 5s, timeout: 5s, retries: 20}
+    mem_limit: 500m
+    oom_score_adj: 600
+
+  debezium:
+    image: quay.io/debezium/connect:3.3
+    restart: unless-stopped
+    depends_on:
+      kafka: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: dinteligence
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONNECT_OFFSET_FLUSH_INTERVAL_MS: "5000"
+      HEAP_OPTS: -Xms128m -Xmx320m
+      CDC_PASSWORD: ${CDC_PASSWORD}
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+    healthcheck: {test: ["CMD-SHELL", "curl -fs http://localhost:8083/ >/dev/null"], interval: 10s, timeout: 5s, retries: 30}
+    mem_limit: 700m
+    oom_score_adj: 600
+
+  mlflow:
+    profiles: [ml]
+    image: ghcr.io/mlflow/mlflow:v3.6.0
+    restart: unless-stopped
+    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--backend-store-uri", "sqlite:////mlflow/mlflow.db", "--artifacts-destination", "/mlflow/artifacts", "--allowed-hosts", "localhost:*,127.0.0.1:*,mlflow:*,172.31.240.10:*"]
+    ports: ["127.0.0.1:5000:5000"]
+    volumes: ["mlflow:/mlflow"]
+    networks: {default: {ipv4_address: 172.31.240.10}}
+    healthcheck: {test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://localhost:5000/health',timeout=4)"], interval: 10s, timeout: 6s, retries: 30}
+    mem_limit: 900m
+    oom_score_adj: 600
+
+  worker:
+    build: {context: ., dockerfile: ml/Dockerfile, target: worker}
+    image: dinteligence-worker:latest
+    restart: unless-stopped
+    environment:
+      LAKE_SERVICE_KEY: ${LAKE_SERVICE_KEY}
+      SERVING_KEY: ${SERVING_KEY}
+      SOURCE_PASSWORD: ${SOURCE_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_POD_URI: http://172.31.240.10:5000
+    volumes: ["kubeconfig:/kube:ro"]
+    mem_limit: 1200m
+    oom_score_adj: 600
+
+  k3s:
+    profiles: [ml]
+    image: rancher/k3s:v1.34.1-k3s1
+    restart: unless-stopped
+    privileged: true
+    hostname: k3s
+    command: ["server", "--node-name=k3s", "--tls-san=k3s", "--disable=traefik,metrics-server,servicelb,local-storage,coredns", "--disable-cloud-controller", "--disable-helm-controller", "--disable-network-policy"]
+    environment:
+      K3S_KUBECONFIG_OUTPUT: /output/kubeconfig.yaml
+      K3S_KUBECONFIG_MODE: "644"
+    tmpfs: [/run, /var/run]
+    volumes: ["k3s:/var/lib/rancher/k3s", "kubeconfig:/output"]
+    healthcheck: {test: ["CMD", "kubectl", "get", "--raw=/readyz"], interval: 10s, timeout: 8s, retries: 30}
+    mem_limit: 1500m
+    oom_score_adj: 600
+
+  airflow:
+    image: apache/airflow:3.1.3-python3.12
+    restart: unless-stopped
+    entrypoint: ["/usr/bin/dumb-init", "--", "bash", "/start.sh"]
+    depends_on: {postgres: {condition: service_healthy}}
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Europe/Istanbul
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/passwords.json
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+      AIRFLOW__API__SECRET_KEY: ${AIRFLOW_JWT_SECRET}
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "120"
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+      LAKE_SERVICE_KEY: ${LAKE_SERVICE_KEY}
+      LAKE_DEMO: ${LAKE_DEMO:-false}
+    ports: ["127.0.0.1:8081:8080"]
+    volumes: ["./stack/airflow/dags:/opt/airflow/dags:ro", "./stack/airflow/start.sh:/start.sh:ro"]
+    healthcheck: {test: ["CMD", "curl", "-fs", "http://localhost:8080/api/v2/monitor/health"], interval: 15s, timeout: 8s, retries: 30}
+    mem_limit: 1600m
+    oom_score_adj: 600
+
+  ollama:
+    build: ./stack/ollama
+    image: dinteligence-ollama:0.13.5
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 90s
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_CONTEXT_LENGTH: "4096"
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: ["ollama:/root/.ollama"]
+    mem_limit: 2500m
+    oom_score_adj: 600
+
+networks:
+  default:
+    # Otomatik adresler üst yarıdan verilir; MLflow'un sabit adresi (.10) hep boş kalır.
+    ipam: {config: [{subnet: 172.31.240.0/24, ip_range: 172.31.240.128/25}]}
+
+volumes:
+  namenode:
+  datanode:
+  metastore:
+  postgres:
+  mlflow:
+  k3s:
+  kubeconfig:
+  ollama:

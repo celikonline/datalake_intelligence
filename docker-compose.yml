@@ -1,0 +1,40 @@
+name: dinteligence
+services:
+  lake:
+    build: {context: ., target: runtime}
+    image: dinteligence:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:${LAKE_PORT:-8020}:8000"
+    volumes:
+      - lake-data:/data
+      - ./config:/srv/config:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # İsteğe bağlı olay akışı: docker compose --profile kafka up -d
+  # .env içine KAFKA_BOOTSTRAP=kafka:9092 ekleyin.
+  kafka:
+    profiles: [kafka]
+    image: apache/kafka-native:3.9.0
+    user: root  # adlandırılmış birim root sahipliğiyle oluşur
+    environment:
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+volumes:
+  lake-data:
+  kafka-data:

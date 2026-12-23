@@ -1,0 +1,27 @@
+# DMS (Sense DMS) belge eşlemesi.
+# Belge sınıfı DMS'teki "belge türü" adından çözülür. Karşılaştırma Türkçe harf ve
+# aksana duyarsızdır; tür adı aşağıdaki ifadelerden birini içeriyorsa eşleşir.
+document_classes:
+  SOZLESME: [sözleşme, contract]
+  KIMLIK: [kimlik, pasaport, ehliyet]
+  IZAHNAME: [izahname, prospectus]
+  KOMITE_KARARI: [komite, yatırım kurulu]
+  TALIMAT: [talimat]
+  MUTABAKAT: [mutabakat]
+  SPK_YAZISMA: [spk]
+  DENETIM: [denetim, audit]
+  EPOSTA_KEP: [e-posta, eposta, kep]
+
+# DMS özel alan (custom field) adları.
+custom_fields:
+  customer_no: Müşteri No
+  fund_code: Fon Kodu
+  approval_status: Onay Durumu
+  approver: Onaylayan Sicil
+  approval_date: Onay Tarihi
+
+# Onay Durumu alanındaki metnin kanonik karşılığı.
+approval_statuses:
+  BEKLIYOR: [bekliyor, onay bekliyor, pending]
+  ONAYLANDI: [onaylandı, onaylı, approved]
+  REDDEDILDI: [reddedildi, red, rejected]
