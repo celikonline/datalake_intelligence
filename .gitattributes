@@ -1,0 +1,2 @@
+# Dosyalar Linux konteynerlerinde çalışır; Windows'ta da LF kalmalı.
+* text=auto eol=lf
