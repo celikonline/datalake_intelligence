@@ -22,6 +22,8 @@ def client(token: str | None = None) -> httpx.Client:
     if not config.DMS_URL:
         raise DmsError("DMS_URL tanımlı değil")
     headers = {"Accept": ACCEPT}
+    if config.DMS_HOST:
+        headers["Host"] = config.DMS_HOST
     if token:
         headers["Authorization"] = f"Token {token}"
     return httpx.Client(base_url=config.DMS_URL, headers=headers, timeout=60)

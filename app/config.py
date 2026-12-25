@@ -29,6 +29,8 @@ DEMO = flag("LAKE_DEMO")
 
 DMS_URL = env("DMS_URL").rstrip("/")
 DMS_PUBLIC_URL = env("DMS_PUBLIC_URL", DMS_URL).rstrip("/")
+# DMS yalnız belirli adları kabul ediyorsa (ALLOWED_HOSTS) gönderilecek Host başlığı.
+DMS_HOST = env("DMS_HOST")
 DMS_TOKEN = env("DMS_TOKEN")
 
 SYNC_MINUTES = int(env("LAKE_SYNC_MINUTES", "15"))
