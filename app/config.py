@@ -54,6 +54,15 @@ CDC = flag("LAKE_CDC")  # Infina kaynakları Debezium üzerinden; yayını Airfl
 WORKER_URL = env("WORKER_URL").rstrip("/")
 SERVICE_KEY = env("LAKE_SERVICE_KEY")
 
+# Zamanlanmış rapor e-postası; SMTP_HOST boşsa kapalıdır.
+SMTP_HOST = env("LAKE_SMTP_HOST")
+SMTP_PORT = int(env("LAKE_SMTP_PORT", "587"))
+SMTP_TLS = env("LAKE_SMTP_TLS", "starttls")  # starttls | ssl | none
+SMTP_USER = env("LAKE_SMTP_USER")
+SMTP_PASSWORD = env("LAKE_SMTP_PASSWORD")
+SMTP_FROM = env("LAKE_SMTP_FROM", SMTP_USER)
+PUBLIC_URL = env("LAKE_PUBLIC_URL").rstrip("/")  # e-postadaki rapor bağlantısı
+
 QUERY_TIMEOUT = int(env("LAKE_QUERY_TIMEOUT", "20"))
 QUERY_MAX_ROWS = int(env("LAKE_QUERY_MAX_ROWS", "1000"))
 QUERY_MEMORY = env("LAKE_QUERY_MEMORY", "1GB")

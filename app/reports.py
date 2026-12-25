@@ -322,17 +322,81 @@ def listing() -> list[dict]:
     ]
 
 
+def _year_ago(d: date) -> date:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:  # 29 Şubat
+        return d.replace(year=d.year - 1, day=28)
+
+
+def window(
+    user: User, days: int, prepared: dict | None = None, span: tuple[date, date] | None = None,
+    extent: tuple[str, str] | None = None, alone: bool = False,
+) -> dict | None:
+    """Dönem sınırları (start ve prev hariç, end dahil); yayında veri yoksa None.
+
+    span: iki ucu dahil serbest aralık; verilirse days yerine geçer.
+    extent: raporda kullanılan yüklenmiş dosyaların ilk ve son günü. alone: raporda dosyadan
+    başka zamanlı veri yok; dönem o zaman dosyanın son gününden geriye sayılır.
+    """
+    if days not in PERIODS:
+        raise query.QueryError("Geçersiz dönem")
+    ends = []  # (ilk gün, dönemin dayanacağı son gün)
+    if not (extent and alone):
+        try:
+            found = query.run(
+                user,
+                "SELECT min(d), max(d) FROM (SELECT order_date d FROM mart.araci_kurum_emir "
+                "UNION ALL SELECT valuation_date FROM mart.pys_fon_akis)",
+                prepared=prepared,
+            )["rows"][0]
+        except query.QueryError:
+            if not extent:
+                raise
+            found = [None, None]
+        if found[1]:
+            ends.append((date.fromisoformat(found[0]),
+                         min(date.fromisoformat(found[1]), date.today())))
+    if extent:
+        low, high = map(date.fromisoformat, extent)
+        # Bütçe gibi ileri tarihli dosyada "son 30 gün" bugünden, "tümü" dosyanın sonundan sayılır.
+        ahead = span or not days or low > date.today()
+        ends.append((low, high if ahead else min(high, date.today())))
+    if not ends:
+        return None
+    first, end = min(e[0] for e in ends), max(e[1] for e in ends)
+    covered, last = max(e[0] for e in ends), end  # kıyas, en geç başlayan veriye göre
+    if span:
+        start = span[0] - timedelta(1)
+        # Veriyle kesişen aralığın sonu son veri gününe çekilir; yoksa kıyas eksik günle yapılır.
+        end = min(span[1], end) if start < end else span[1]
+        size = (end - start).days
+        bucket = "day" if size <= 31 else "week" if size <= 184 else "month"
+    else:
+        start = end - timedelta(days) if days else first - timedelta(1)
+        size = days
+        bucket = "day" if 0 < days <= 30 else "week" if 0 < days <= 180 else "month"
+    prev = start - timedelta(size or 1)
+    # Veriyle kesişmeyen (gelecekteki) aralık kıyaslanmaz.
+    known = bool(size) and start < last
+    return {
+        "start": start, "end": end, "prev": prev,
+        "period": {
+            "start": str(max(start + timedelta(1), first) if first <= end else start + timedelta(1)),
+            "end": str(end),
+            "bucket": bucket,
+            # Önceki dönem veriyle tam kapsanmıyorsa karşılaştırma yanıltıcı olur.
+            "comparable": known and prev + timedelta(1) >= covered,
+            "comparable_year": known and _year_ago(start + timedelta(1)) >= covered,
+        },
+    }
+
+
 def build(user: User, name: str, days: int) -> dict:
     report = REPORTS.get(name)
     if report is None:
         raise query.QueryError(f"Bilinmeyen rapor: {name}")
-    if days not in PERIODS:
-        raise query.QueryError("Geçersiz dönem")
-    first, last = query.run(
-        user,
-        "SELECT min(d), max(d) FROM (SELECT order_date d FROM mart.araci_kurum_emir "
-        "UNION ALL SELECT valuation_date FROM mart.pys_fon_akis)",
-    )["rows"][0]
+    w = window(user, days)
     info = infina.sources()
     out = {
         "name": name,
@@ -346,23 +410,13 @@ def build(user: User, name: str, days: int) -> dict:
         "period": None,
         "data": {},
     }
-    if last is None:
+    if w is None:
         return out
-    first, end = date.fromisoformat(first), min(date.fromisoformat(last), date.today())
-    start = end - timedelta(days) if days else first - timedelta(1)
-    prev = start - timedelta(days or 1)
-    bucket = "day" if 0 < days <= 30 else "week" if 0 < days <= 180 else "month"
     values = {
-        **{k: f"DATE '{v}'" for k, v in (("s", start), ("e", end), ("p", prev))},
-        "b": bucket,
+        **{k: f"DATE '{w[v]}'" for k, v in (("s", "start"), ("e", "end"), ("p", "prev"))},
+        "b": w["period"]["bucket"],
     }
-    out["period"] = {
-        "start": str(max(start + timedelta(1), first)),
-        "end": str(end),
-        "bucket": bucket,
-        # Önceki dönem veriyle tam kapsanmıyorsa karşılaştırma yanıltıcı olur.
-        "comparable": bool(days) and prev + timedelta(1) >= first,
-    }
+    out["period"] = w["period"]
     results = _pool.map(lambda sql: query.run(user, sql.format(**values)), report.queries.values())
     for key, result in zip(report.queries, results, strict=True):
         out["data"][key] = {"columns": result["columns"], "rows": result["rows"]}

@@ -1,8 +1,9 @@
 // Görsel raporlar: /raporlar?r=<rapor>&d=<gün>
+import { prefs } from './prefs.js'
 import { api, button, empty, failure, h, loading, resultGrid, word } from './ui.js'
-import { bubbles, concentration, donut, fmt, fullLabel, gauge, hbars, heatmap, hideTip, sankey, SERIES, spark, STATUS, timeChart, treemap } from './charts.js'
+import { bubbles, concentration, donut, DOWN, fmt, fullLabel, gauge, hbars, heatmap, hideTip, s, sankey, SERIES, spark, STATUS, timeChart, treemap, UP } from './charts.js'
 
-const PERIODS = [[30, '30 gün'], [90, '90 gün'], [180, '6 ay'], [365, '1 yıl'], [0, 'Tümü']]
+export const PERIODS = [[30, '30 gün'], [90, '90 gün'], [180, '6 ay'], [365, '1 yıl'], [0, 'Tümü']]
 const FUND_TYPES = ['PARA_PIYASASI', 'HISSE', 'BORCLANMA', 'KIYMETLI_MADEN', 'DEGISKEN', 'KATILIM', 'SERBEST', 'FON_SEPETI']
 export const ASSETS = ['HISSE', 'TAHVIL', 'REPO', 'EMTIA', 'BYF', 'VARANT', 'EUROBOND']
 export const CHANNELS = ['D-Light', 'Algo / FIX', 'Şube', 'Web', 'Telefon']
@@ -17,7 +18,8 @@ export const uniq = (rows, key) => [...new Set(rows.map((r) => r[key]))]
 export const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] ?? 0), 0)
 export const top = (rows, key) => rows.reduce((a, r) => (a == null || r[key] > a[key] ? r : a), null)
 /** Bilinen varlıklar sabit renk alır; listede olmayanlar gri "Diğer" grubunda toplanır. */
-export const colorOf = (list, k) => (list.includes(k) ? SERIES[list.indexOf(k)] : '#7d95a9')
+const SIDES = { ALIS: UP, SATIS: DOWN }
+export const colorOf = (list, k) => SIDES[k] ?? (list.includes(k) ? SERIES[list.indexOf(k)] : '#8d8d8d')
 const known = (list, keys) => [...list.filter((k) => keys.includes(k)), ...keys.filter((k) => !list.includes(k))]
 export function pivot(rows, x, by, value, list, fill = 0) {
   const xs = uniq(rows, x), at = new Map(rows.map((r) => [`${r[x]}|${r[by]}`, r[value]]))
@@ -52,6 +54,39 @@ export function kpi(label, value, format, note, trend) {
   return h('div', { class: 'kpi' }, h('span', {}, label), b, note, trend?.length > 1 && spark(trend))
 }
 
+/** Bulunduğu kartı tam ekran açıp kapatan düğme. Tarayıcı izin vermezse (iframe, iPhone) kart pencereyi kaplar. */
+export function expand(title) {
+  const icon = s('path', { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+  const el = h('button', { type: 'button', class: 'flip expand', onclick: () => toggle(!el.closest('.card').classList.contains('zoomed')) }, s('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, icon))
+  const paint = (on) => {
+    icon.setAttribute('d', on ? 'M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4' : 'M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4')
+    el.title = on ? 'Tam ekrandan çık' : 'Tam ekran'
+    el.setAttribute('aria-label', `${el.title}: ${title}`)
+  }
+  const repaint = (card) => card.querySelectorAll('.plot').forEach((p) => p.dispatchEvent(new Event('repaint')))
+  const onKey = (e) => { if (e.key === 'Escape') toggle(false) }
+  const toggle = (on) => {
+    const card = el.closest('.card')
+    hideTip()
+    card.classList.toggle('zoomed', on)
+    paint(on)
+    repaint(card)
+    if (on) {
+      document.addEventListener('keydown', onKey)
+      card.onfullscreenchange = () => { document.fullscreenElement === card ? repaint(card) : toggle(false) }
+      card.requestFullscreen?.().catch(() => {})
+    } else {
+      document.removeEventListener('keydown', onKey)
+      card.onfullscreenchange = null
+      if (document.fullscreenElement === card) document.exitFullscreen()
+      card.scrollIntoView({ block: 'nearest' })
+    }
+  }
+  paint(false)
+  return el
+}
+export const heroChart = (title, chart) => h('div', { class: 'hero-chart' }, expand(title), chart)
+
 /** Grafik kartı; her grafiğin aynı veriden tablo görünümü vardır. */
 export function card(size, title, note, data, draw) {
   const body = h('div', { class: 'card-body' })
@@ -65,7 +100,7 @@ export function card(size, title, note, data, draw) {
     show()
   } }, 'Tablo')
   show()
-  return h('section', { class: `card ${size}` }, h('header', {}, h('div', {}, h('h3', {}, title), h('p', {}, note)), flip), body)
+  return h('section', { class: `card ${size}` }, h('header', {}, h('div', {}, h('h3', {}, title), h('p', {}, note)), h('div', { class: 'card-tools' }, flip, expand(title))), body)
 }
 
 export const findings = (items) => h('section', { class: 'card findings' }, h('h3', {}, 'Öne çıkanlar'), h('ul', {}, items.filter(Boolean).map(([strong, rest]) => h('li', {}, h('strong', {}, strong), ' ', rest))))
@@ -84,7 +119,7 @@ const VIEWS = {
     const peak = top(vol, 'filled_volume')
     return [
       h('section', { class: 'card hero' }, h('div', {}, h('span', {}, 'Yönetilen toplam fon büyüklüğü'), big, change(k.aum, cmp(k.aum_prev)), h('p', {}, 'Dönem net para girişi ', h('strong', {}, k.net_flow == null ? '—' : fmt.flow(k.net_flow)))),
-        total.length > 1 && timeChart({ xs: uniq(aum, 'valuation_date'), series: [{ label: 'Fon büyüklüğü', color: SERIES[0], values: total }], kind: 'line', glow: true, format: fmt.tl, height: 210, bucket, label: 'Toplam fon büyüklüğü eğilimi' })),
+        total.length > 1 && heroChart('Toplam fon büyüklüğü eğilimi', timeChart({ xs: uniq(aum, 'valuation_date'), series: [{ label: 'Fon büyüklüğü', color: SERIES[0], values: total }], kind: 'line', glow: true, format: fmt.tl, height: 210, bucket, label: 'Toplam fon büyüklüğü eğilimi' }))),
       h('div', { class: 'kpis' },
         kpi('Gerçekleşen işlem hacmi', k.volume, fmt.tl, change(k.volume, cmp(k.volume_prev)), vol.map((r) => r.filled_volume)),
         kpi('İşlem yapan müşteri', k.traders, fmt.int, change(k.traders, cmp(k.traders_prev))),
@@ -166,9 +201,9 @@ const VIEWS = {
     const levels = LEVELS.filter(([l]) => table(d.trend).some((r) => r.severity === l))
     const ages = ['0–12 ay', '12–18 ay', '18–24 ay', '24 ay üzeri', 'Tarih yok'], old = sum(kyc.filter((r) => ['24 ay üzeri', 'Tarih yok'].includes(r.kyc_age)), 'customer_count')
     return [
-      h('section', { class: 'card gauges' },
+      h('section', { class: 'card gauges' }, expand('Uyum göstergeleri'),
         gauge({ value: k.match_rate, label: 'Takas mutabakatı', note: 'emirle birebir uyuşan işlem', color: SERIES[2] }),
-        gauge({ value: k.closed_rate, label: 'Kapatılan risk olayı', note: 'dönemde açılanlar içinde', color: SERIES[0] }),
+        gauge({ value: k.closed_rate, label: 'Kapatılan risk olayı', note: 'dönemde açılanlar içinde', color: SERIES[3] }),
         gauge({ value: k.kyc_rate, label: 'Güncel KYC', note: 'son 24 ayda yenilenen müşteri', color: SERIES[6] })),
       h('div', { class: 'kpis' },
         kpi('Açık risk olayı', k.open_events, fmt.int, h('span', { class: 'delta' }, 'bugün itibarıyla')),
@@ -207,7 +242,7 @@ const VIEWS = {
         lost && [`Şikâyet en çok ${lost.channel} kanalında.`, `${fmt.int(lost.activity_count)} kayıt.`],
       ]),
       card('wide', 'Kanal bazında müşteri teması', 'Giriş, talep, arama ve şikâyet kayıtları', d.kanal, (rows) => timeChart({ ...pivot(rows, 'activity_date', 'channel', 'activity_count', TOUCH), kind: 'area', total: true, bucket, height: 290, label: 'Kanala göre temas' })),
-      card('third', 'Segment hacim payı', 'Gerçekleşen TRY hacmi', d.hacim, (rows) => donut({ items: rows.map((r) => ({ label: word(r.segment), value: r.filled_volume, color: SEGMENTS[r.segment] ?? '#7d95a9' })), caption: 'hacim', label: 'Segmente göre hacim' })),
+      card('third', 'Segment hacim payı', 'Gerçekleşen TRY hacmi', d.hacim, (rows) => donut({ items: rows.map((r) => ({ label: word(r.segment), value: r.filled_volume, color: SEGMENTS[r.segment] ?? '#8d8d8d' })), caption: 'hacim', label: 'Segmente göre hacim' })),
       card('half', 'Segment ve risk profili', 'Aktif müşteri sayısı', d.segment, () => heatmap({ rows: segs.map(word), cols: risks.map(word), value: (r, c) => count.get(`${segs[r]}|${risks[c]}`) ?? 0, cell: 62, unit: 'Müşteri', label: 'Segment ve risk profili' })),
       card('half', 'Temas nedeni ve kanal', 'Dönemdeki kayıt sayısı', d.temas, () => heatmap({ rows: acts.map(word), cols: TOUCH, value: (r, c) => at.get(`${acts[r]}|${TOUCH[c]}`) ?? 0, cell: 46, unit: 'Temas', label: 'Temas nedeni ve kanal' })),
     ]
@@ -217,7 +252,7 @@ const VIEWS = {
 /** Rapor ve BI ekranlarının ortak kabuğu. name verilmezse raporlar arasında geçiş sunulur. */
 export function screen({ base = 'reports', name, views = VIEWS, ranged = true } = {}) {
   const url = new URLSearchParams(location.search)
-  const days = PERIODS.some(([d]) => String(d) === url.get('d')) ? +url.get('d') : 90
+  const days = PERIODS.some(([d]) => String(d) === url.get('d')) ? +url.get('d') : ranged ? prefs.days : 90
   const state = { r: name ?? (views[url.get('r')] ? url.get('r') : 'yonetim'), d: days, k: url.get('k') ?? '' }
   const nav = h('div', { class: 'report-nav' }), body = h('div', { class: 'report-body' }), root = h('div', { class: 'report' }, nav, body)
   let turn = 0, items = name ? [] : Object.entries(FIRST).map(([key, label]) => ({ name: key, label })), options = []

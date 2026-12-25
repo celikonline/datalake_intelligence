@@ -1,4 +1,4 @@
-# dinteligence — Data Lake + BI Intelligence
+# Biriksin Inteligence — Data Lake + BI Intelligence
 
 DMS (Sense DMS) belgelerini ve Infina ürün verilerini tek bir yönetilen veri
 platformunda birleştirir. DMS'ten bağımsız çalışır; DMS'i yalnız API üzerinden okur.
@@ -116,8 +116,8 @@ HTTP gövdesi `{"events": [...]}`; başlıklar `X-Lake-Source`, `X-Lake-Timestam
 ve `X-Lake-Signature: sha256=HMAC_SHA256(secret, "<timestamp>." + gövde)`. Aynı `eventId`
 ikinci kez işlenmez.
 
-`LAKE_DEMO=true` iken bağlanmamış ürünler için sentetik veri üretilir ve arayüzde
-uyarı gösterilir. `false` yapılınca sentetik kayıtlar bir sonraki yayında çıkar.
+`LAKE_DEMO=true` iken bağlanmamış ürünler için sentetik veri üretilir; ana sayfa ve
+raporlarda "Sentetik demo verisi" etiketi görünür. `false` yapılınca sentetik kayıtlar bir sonraki yayında çıkar.
 
 ## Görsel raporlar
 
@@ -140,6 +140,78 @@ her grafiğin **Tablo** görünümü vardır. Bağlantı: `/raporlar?r=pys&d=90`
 Demo verisi ([app/demo.py](app/demo.py)) Temmuz 2025'ten bugüne sermaye piyasası örüntüleri
 taşır; bütün kurum, fon ve araç adları kurgusaldır. Gerçek kaynak bağlanınca aynı raporlar o
 veriyle çalışır; `sector` ve `order_hour` alanları gelmezse sektör adı ve seans haritası boş kalır.
+
+**Arayüz standardı:** Ekranlar [Carbon Design System](https://carbondesignsystem.com) kurallarını izler: rol adlı renk
+değişkenleri (açıkta Gray 10, koyuda Gray 100), 2-4-8-16 boşluk ölçeği, 400/600 yazı ağırlığı, düz köşe, 48 piksellik siyah üst
+bant ve ikon menüsü. Etkileşim rengi Carbon Blue 60’tır (`#0f62fe`). Yazı tipi IBM Plex Sans’tır; dosyaları ve OFL 1.1 lisansı `app/static/fonts` klasöründedir. Değişkenlerin hepsi `app/static/app.css` başındadır; ekranlara
+sabit renk yazılmaz. Görünüm (Açık, Koyu, Sistem) üst banttan seçilir ve tarayıcıda saklanır.
+
+**Dokümanlar:** Kullanım kılavuzu `/kilavuz`, API dokümanı `/api-dokumani` adresindedir; ikisine de üst banttaki **?** düğmesinden
+ve menünün **Yardım** bölümünden ulaşılır. API uçları çalışan sürümün OpenAPI tanımından okunur, Türkçe açıklamaları
+[app/static/docs.js](app/static/docs.js) dosyasındadır.
+
+## Kullanıcı raporları
+
+**Raporlarım** (`/raporlarim`) ekranında her kullanıcı kod yazmadan kendi raporunu kurar: soldan
+gösterge ekler, sağdan görünümü, kırılımı, zaman dilimini ve filtreyi seçer. Hazır şablonla da başlanabilir.
+Rapor paylaşılmadıkça yönetici dahil başkası göremez. Yalnız tanım saklanır (`meta.db`), veri her açılışta kullanıcının
+yetkisiyle yeniden hesaplanır. Kaydetme, paylaşma, kopyalama, silme ve her hesaplama denetim kaydına yazılır.
+
+Sahibi raporu üyesi olduğu DMS gruplarıyla paylaşabilir (DMS süper kullanıcısı bütün gruplarla).
+Paylaşım salt okunurdur; gruptakiler raporu kendine kopyalayabilir. Rakamlar açan kişinin
+yetkisiyle hesaplanır, ancak kart başlıkları ve filtre değerleri herkese aynı görünür.
+Her kayıtta önceki hâl saklanır (son 50 sürüm) ve ekrandan önizlenip geri yüklenebilir.
+
+**Rapor tasarımcısı** (`/tasarim`) aynı göstergelerle Power BI düzeninde çalışır: sağdaki alanlar
+sayfaya sürüklenir, görseller serbestçe taşınıp boyutlandırılır, dilimleyici ve metin kutusu eklenir,
+birden çok sayfa açılır. Alan, dikey çubuk, ağaç haritası, matris ve ibre görselleri yalnız buradadır.
+Rapor `Raporlarım` listesine kaydedilir; paylaşım, sürüm, Excel ve e-posta orada ortaktır. Yerleşim
+64 x 36 hücredir (`pages`, `box`; [app/studio.py](app/studio.py)). Sınırlar: 8 sayfa, sayfada 12,
+raporda 40 görsel. Tasarımcıda SQL kartı yoktur.
+
+**Tarih aralığı, ek gösterge ve kıyas.** Rapor hazır dönem yerine sabit bir tarih aralığı taşıyabilir
+(`range`). Bir görsele en çok üç gösterge eklenir (`more`) veya değer önceki dönemle ya da geçen yılla
+kıyaslanır (`compare`). Grafikte birimler aynı olmalıdır; tablo hepsini kabul eder.
+
+**Hesaplanan gösterge** raporun içinde saklanır (`calcs`) ve kartta `calc:<id>` adıyla kullanılır:
+`[islem_hacmi] / [islem_yapan_musteri]`. Her gösterge kendi tablosundan, açan kişinin yetkisiyle ve aynı
+kırılımla hesaplanır; dört işlem sonuçlar üzerinde yapılır, formül SQL'e karışmaz
+([app/formula.py](app/formula.py)). Sınırlar: raporda 20 hesap, hesapta 5 gösterge.
+
+**Excel/CSV yükleme** (`/dosyalarim`): dosya sunucuda okunur ([app/tabular.py](app/tabular.py)), kolon
+türleri tahmin edilir ve kullanıcı onayıyla `/data/uploads` altında Parquet olarak saklanır; özgün dosya
+tutulmaz ([app/datasets.py](app/datasets.py)). Tablo yalnız sahibine ve paylaştığı DMS gruplarına açıktır,
+katalogda görünmez ve maskelenmez. Sayı kolonları toplam ve ortalama göstergesi, metin kolonları kırılım
+olur; SQL'de `veri.<id>` adıyla okunur. Sınırlar: 10 MB, 100.000 satır, 60 kolon, kişi başına 20 dosya.
+
+**SQL kartı** sorgu ekranıyla aynı kurallarla çalışır: tek `SELECT`, açan kişinin yetkisi, maskeleme,
+süre ve satır sınırı. Son kolon değerdir; çizgi ve sütunda ilk kolon tarihtir. Rapor dönemi
+`$baslangic` (hariç) ve `$bitis` (dahil) ile kullanılır. SQL metni, raporun paylaşıldığı gruplara görünür.
+
+**Yapay zekâ ile taslak** Ollama kuruluysa çalışır. Model yalnız gösterge ve kırılım adlarını görür;
+önerisi sunucuda doğrulanır ve kullanıcı kaydetmeden rapor oluşmaz ([app/draft.py](app/draft.py)).
+
+**E-posta ile al** raporu her gün, her pazartesi veya ayın 1'inde kullanıcının **kendi** DMS adresine
+gönderir ([app/delivery.py](app/delivery.py)). Başkasının adresi seçilemez. Yetki her gönderimde yeniden
+denetlenir ve kişisel veri, görme yetkisi olsa da maskelenir. Hata olursa 15 dakika arayla üç kez
+denenir. Açmak için `.env` içine `LAKE_SMTP_HOST` ve ilgili ayarları ekleyin (bkz. `.env.example`).
+
+**Rapor filtresi** şube, kanal, segment, araç veya fon gibi ortak alanları bütün kartlara birden
+uygular; o alanı taşımayan kart ve SQL kartı süzülmez ve bunu üzerinde yazar. Görüntülerken grafikteki
+bir gruba tıklamak da raporu o gruba süzer; bu seçim adreste durur, kayıtlı raporu değiştirmez.
+**Excel** düğmesi ekrandaki dönem ve filtreyle kart başına bir sayfa üretir (`query.execute` yetkisi,
+sorgu satır sınırı, `data.export` denetim kaydı).
+
+**Eşik uyarılarım** (Uyarı merkezi) kişiseldir: gösterge seçilen sınırı aşınca ekranda, istenirse
+e-postada bildirilir ([app/alerts.py](app/alerts.py)). Değer her yeni yayından sonra sahibinin o andaki
+yetkisiyle denetlenir. Aşım sürdükçe yeniden e-posta gitmez; normale dönüp tekrar aşarsa gider.
+Uyarı kurulurken sınır zaten aşılmışsa yalnız ekranda görünür. Kullanıcı başına 20 uyarı.
+
+Göstergeler [app/models.py](app/models.py) içindeki `METRICS` tanımlarıdır; yeni gösterge oraya
+eklenince ekranda, API'de ve MCP'de birlikte görünür. `kind` toplama kuralını belirler: `sum`
+toplanır, `last` dilimin son değerini alır (fon büyüklüğü), `ratio` her kırılımda yeniden
+hesaplanır (oranlar, tekil müşteri). Hesaplama ve doğrulama [app/studio.py](app/studio.py)
+dosyasındadır. Sınırlar: raporda 12 kart, kullanıcı başına 100 rapor.
 
 ## MCP Gateway
 

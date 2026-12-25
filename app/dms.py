@@ -221,6 +221,19 @@ def token_owner(token: str) -> str | None:
     return name
 
 
+_groups: tuple[float, dict[int, str]] = (0.0, {})
+
+
+def groups() -> dict[int, str]:
+    """DMS grupları (kimlik → ad); kısa süre önbelleklenir."""
+    global _groups
+    if _groups[0] <= time.monotonic():
+        with service_client() as c:
+            found = {g["id"]: g["name"] for g in _all(c, "/api/groups/")}
+        _groups = (time.monotonic() + USER_TTL, found)
+    return _groups[1]
+
+
 def user(username: str) -> dict | None:
     """Güncel grup/yetki; kısa süre önbelleklenir, DMS'teki iptal gecikmez."""
     hit = _users.get("u:" + username)
@@ -242,6 +255,7 @@ def user(username: str) -> dict | None:
         "id": u["id"],
         "username": u["username"],
         "name": " ".join(filter(None, [u["first_name"], u["last_name"]])) or username,
+        "email": u.get("email") or "",
         "is_superuser": u["is_superuser"],
         "group_ids": u["groups"],
         "groups": [groups[g] for g in u["groups"] if g in groups],

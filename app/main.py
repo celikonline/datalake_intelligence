@@ -27,9 +27,13 @@ from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import access
+from . import alerts
 from . import bi
 from . import config
+from . import delivery
+from . import datasets
 from . import dms
+from . import draft
 from . import infina
 from . import ingest
 from . import insights
@@ -39,6 +43,7 @@ from . import meta
 from . import pipeline
 from . import query
 from . import reports
+from . import studio
 from .access import User
 from .access import need
 from .contracts import ENTITIES
@@ -62,6 +67,9 @@ async def lifespan(_: FastAPI):
     infina.sources()  # hatalı yapılandırma açılışta görünsün
     stop = threading.Event()
     threading.Thread(target=pipeline.scheduler, args=(stop,), daemon=True).start()
+    threading.Thread(
+        target=delivery.scheduler, args=(stop, (alerts.tick, delivery.tick)), daemon=True,
+    ).start()
     consumer = infina.start_kafka(stop)
     async with mcp_gateway.server.session_manager.run():
         yield
@@ -77,7 +85,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="dinteligence — Data Lake + BI Intelligence",
+    title="Biriksin Inteligence — Data Lake + BI Intelligence",
     version="0.1.0",
     lifespan=lifespan,
     docs_url=None,
@@ -99,7 +107,15 @@ async def headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "same-origin"
     if request.url.path.startswith("/api"):
         response.headers["Cache-Control"] = "no-store"
+    else:
+        # Yayından sonra eski ve yeni JS birlikte yüklenmesin; değişmeyen dosya 304 döner.
+        response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+@app.exception_handler(dms.DmsError)
+async def dms_error(_: Request, exc: dms.DmsError):
+    return JSONResponse({"detail": str(exc)}, 503)
 
 
 @app.exception_handler(query.QueryError)
@@ -551,6 +567,225 @@ def bi_screen(
         meta.audit(user.username, "data.view", f"bi.musteri/{out['key']}",
                    detail="kişisel veri açık" if user.can("pii.read") else "kişisel veri maskeli")
     return out
+
+
+# --- Kullanıcı raporları ------------------------------------------------------
+
+
+@api.get("/custom-reports")
+def custom_reports(user: User = Depends(need("report.write"))):
+    return studio.listing(user)
+
+
+@api.get("/custom-reports/options")
+def custom_report_options(user: User = Depends(need("report.write"))):
+    return studio.options(user)
+
+
+@api.get("/custom-reports/values")
+def custom_report_values(
+    metric: str = Query(max_length=60), dim: str = Query(max_length=60),
+    user: User = Depends(need("report.write")),
+):
+    return studio.values(user, metric, dim)
+
+
+@api.post("/custom-reports/run")
+def run_custom_report(
+    body: studio.Definition, report: str = Query("", max_length=32),
+    user: User = Depends(need("report.write")),
+):
+    """Kayıtlı raporu veya taslağı hesaplar; iz yazılamazsa veri dönmez."""
+    if report:
+        studio.load(user, report)  # ize başkasının rapor kimliği yazılamaz
+    return studio.run_audited(user, body, report or "taslak")
+
+
+@api.post("/custom-reports/calcs")
+def custom_report_calcs(body: studio.Calcs, user: User = Depends(need("report.write"))):
+    """Hesaplanan göstergeleri doğrular; kırılım ve grafik seçeneklerini döner, kaydetmez."""
+    return {"items": studio.calc_options(user, body.calcs)}
+
+
+@api.post("/custom-reports", status_code=201)
+def create_custom_report(body: studio.Report, user: User = Depends(need("report.write"))):
+    return studio.save(user, body)
+
+
+@api.get("/custom-reports/templates")
+def custom_report_templates(user: User = Depends(need("report.write"))):
+    return {"items": studio.templates(user)}
+
+
+@api.get("/custom-reports/groups")
+def custom_report_groups(user: User = Depends(need("report.write"))):
+    return {"items": studio.groups(user)}
+
+
+@api.post("/custom-reports/export")
+def export_custom_report(
+    body: studio.Definition, report: str = Query("", max_length=32),
+    user: User = Depends(need("query.execute")),
+):
+    """Ekrandaki dönem ve filtreyle Excel dosyası."""
+    title = studio.load(user, report)["title"] if report else "Taslak rapor"
+    return Response(
+        studio.workbook(user, body, title, report or "taslak"),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="rapor.xlsx"'},
+    )
+
+
+# --- Yüklenen dosyalar ----------------------------------------------------------
+
+
+@api.get("/datasets")
+def my_datasets(user: User = Depends(need("report.write"))):
+    return datasets.listing(user)
+
+
+@api.post("/datasets/preview")
+def preview_dataset(
+    body: datasets.File, dataset: str = Query("", max_length=60),
+    user: User = Depends(need("report.write")),
+):
+    """Dosyayı kaydetmeden okur; türleri ve örnekleri döner."""
+    return datasets.preview(user, body, dataset)
+
+
+@api.post("/datasets", status_code=201)
+def create_dataset(body: datasets.Upload, user: User = Depends(need("report.write"))):
+    return datasets.save(user, body)
+
+
+@api.get("/datasets/{did}")
+def dataset(did: str, user: User = Depends(need("report.write"))):
+    return datasets.detail(user, did)
+
+
+@api.put("/datasets/{did}")
+def replace_dataset(did: str, body: datasets.Upload, user: User = Depends(need("report.write"))):
+    return datasets.save(user, body, did)
+
+
+@api.put("/datasets/{did}/share")
+def share_dataset(did: str, body: studio.Share, user: User = Depends(need("report.write"))):
+    return datasets.share(user, did, body.groups)
+
+
+@api.delete("/datasets/{did}")
+def delete_dataset(did: str, user: User = Depends(need("report.write"))):
+    datasets.delete(user, did)
+    return {"ok": True}
+
+
+@api.get("/alerts")
+def my_alerts(user: User = Depends(need("report.write"))):
+    return alerts.listing(user)
+
+
+@api.post("/alerts", status_code=201)
+def create_alert(body: alerts.Alert, user: User = Depends(need("report.write"))):
+    return alerts.create(user, body)
+
+
+@api.delete("/alerts/{aid}")
+def delete_alert(aid: str, user: User = Depends(need("report.write"))):
+    alerts.delete(user, aid)
+    return {"ok": True}
+
+
+class DraftRequest(BaseModel):
+    text: str = Field(min_length=3, max_length=500)
+    model: str = Field(min_length=1, max_length=100)
+
+
+@api.post("/custom-reports/draft")
+def draft_custom_report(body: DraftRequest, user: User = Depends(need("report.write"))):
+    """Kaydetmez; taslak düzenleme ekranında açılır."""
+    try:
+        out = draft.create(user, body.text, body.model)
+    except HTTPException as exc:
+        meta.audit(user.username, "report.draft", body.model, "error", f"{exc.detail} | {body.text}")
+        raise
+    meta.audit(user.username, "report.draft", body.model, detail=body.text)
+    return out
+
+
+@api.get("/custom-reports/{rid}")
+def custom_report(rid: str, user: User = Depends(need("report.write"))):
+    return studio.load(user, rid)
+
+
+@api.put("/custom-reports/{rid}")
+def update_custom_report(
+    rid: str, body: studio.Report, user: User = Depends(need("report.write")),
+):
+    return studio.save(user, body, rid)
+
+
+@api.post("/custom-reports/{rid}/copy", status_code=201)
+def copy_custom_report(rid: str, user: User = Depends(need("report.write"))):
+    return studio.copy(user, rid)
+
+
+@api.put("/custom-reports/{rid}/share")
+def share_custom_report(
+    rid: str, body: studio.Share, user: User = Depends(need("report.write")),
+):
+    return studio.share(user, rid, body.groups)
+
+
+@api.get("/custom-reports/{rid}/versions")
+def custom_report_versions(rid: str, user: User = Depends(need("report.write"))):
+    return {"items": studio.versions(user, rid)}
+
+
+@api.get("/custom-reports/{rid}/versions/{number}")
+def custom_report_version(
+    rid: str, number: int, user: User = Depends(need("report.write")),
+):
+    return studio.version(user, rid, number)
+
+
+@api.post("/custom-reports/{rid}/restore")
+def restore_custom_report(
+    rid: str, body: studio.Restore, user: User = Depends(need("report.write")),
+):
+    return studio.restore(user, rid, body)
+
+
+@api.get("/custom-reports/{rid}/schedule")
+def custom_report_schedule(rid: str, user: User = Depends(need("report.write"))):
+    return delivery.status(user, rid)
+
+
+@api.put("/custom-reports/{rid}/schedule")
+def schedule_custom_report(
+    rid: str, body: delivery.Plan, user: User = Depends(need("report.write")),
+):
+    return delivery.schedule(user, rid, body)
+
+
+@api.delete("/custom-reports/{rid}/schedule")
+def cancel_custom_report_schedule(rid: str, user: User = Depends(need("report.write"))):
+    delivery.cancel(user, rid)
+    return {"ok": True}
+
+
+@api.post("/custom-reports/{rid}/send")
+def send_custom_report(rid: str, user: User = Depends(need("report.write"))):
+    """Raporu şimdi, yalnız isteyen kullanıcının kendi adresine gönderir."""
+    try:
+        return {"email": delivery.send(user, rid)}
+    except delivery.DeliveryError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+
+@api.delete("/custom-reports/{rid}")
+def delete_custom_report(rid: str, user: User = Depends(need("report.write"))):
+    studio.delete(user, rid)
+    return {"ok": True}
 
 
 @api.get("/insights/models")

@@ -20,7 +20,7 @@ from . import rag
 from .models import METRICS
 
 server = FastMCP(
-    "dinteligence",
+    "Biriksin Inteligence",
     stateless_http=True,
     json_response=True,
     streamable_http_path="/",

@@ -20,6 +20,7 @@ from . import meta
 from .access import User
 from .contracts import PII
 from .models import METRICS
+from .models import Metric
 
 MASKS = {
     "name": "regexp_replace({c}, '(\\S)\\S*', '\\1***', 'g')",
@@ -81,6 +82,11 @@ def visible_tables(user: User) -> list[str]:
 
 
 def secured(user: User, name: str) -> pa.Table:
+    if name.startswith("veri."):
+        # Kullanıcının yüklediği dosya; erişim sahiplik ve paylaşımla belirlenir.
+        from . import datasets
+
+        return datasets.table(user, name)
     if name not in visible_tables(user):
         raise QueryError(f"Tablo bulunamadı veya yetkiniz yok: {name}")
     data = lake.read(name) if name.startswith("raw.") else lake.published(name)
@@ -113,8 +119,14 @@ def run(
     params: list | None = None,
     max_rows: int | None = None,
     tables: list[str] | None = None,
+    prepared: dict[str, pa.Table] | None = None,
+    named: dict | None = None,
 ) -> dict:
-    """tables: yalnız kendi ürettiğimiz parametreli SQL için; kullanıcı SQL'inde None."""
+    """tables: yalnız kendi ürettiğimiz parametreli SQL için; kullanıcı SQL'inde None.
+
+    prepared: aynı kullanıcı için secured() çıktısı; bir isteğin sorguları paylaşır.
+    named: SQL'in $ad biçiminde kullanabileceği değerler; kullanılmayan yok sayılır.
+    """
     limit = min(max_rows or config.QUERY_MAX_ROWS, config.QUERY_MAX_ROWS)
     con = duckdb.connect(
         ":memory:",
@@ -135,12 +147,19 @@ def run(
         if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
             raise QueryError("Yalnız tek bir SELECT sorgusu çalıştırılabilir")
         text = statements[0].query.strip().rstrip(";")
+        if named is not None:
+            wanted = statements[0].named_parameters
+            if unknown := sorted(set(wanted) - set(named)):
+                raise QueryError(f"Bilinmeyen parametre: {', '.join(unknown)}")
+            params = {k: named[k] for k in wanted}
         try:
-            names = tables or con.get_table_names(text, qualified=True)
+            # get_table_names parametre kabul etmez; yer tutucu yalnız ad çözümündedir.
+            lookup = re.sub(r"\$[A-Za-z_]\w*", "NULL::DATE", text) if named else text
+            names = tables or con.get_table_names(lookup, qualified=True)
         except duckdb.Error as exc:
             raise QueryError(_message(exc)) from exc
         con.execute("SET TimeZone='UTC'")
-        for layer in lake.LAYERS:
+        for layer in (*lake.LAYERS, "veri"):
             con.execute(f"CREATE SCHEMA {layer}")
         used = []
         for raw in sorted(names):
@@ -148,7 +167,8 @@ def run(
             if not re.fullmatch(r"[a-z]+\.[a-z0-9_]+", name):
                 raise QueryError(f"Tabloyu katman.tablo biçiminde yazın: {raw}")
             layer, table = name.split(".")
-            con.register("incoming", secured(user, name))
+            data = (prepared or {}).get(name)
+            con.register("incoming", secured(user, name) if data is None else data)
             con.execute(f"CREATE TABLE {layer}.{ident(table)} AS SELECT * FROM incoming")
             con.unregister("incoming")
             used.append(name)
@@ -257,5 +277,101 @@ def metric(user: User, name: str, by: list[str]) -> dict:
     group = ",".join(ident(d) for d in dims)
     select = f"{group}, " if dims else ""
     tail = f" GROUP BY {group} ORDER BY {m.name} DESC NULLS LAST" if dims else ""
-    out = run(user, f"SELECT {select}{m.expr} AS {m.name} FROM {m.table}{tail}")
+    scope, _ = _scope(m)
+    out = run(user, f"SELECT {select}{m.expr} AS {m.name} FROM ({scope}){tail}")
     return {"metric": m.name, "label": m.label, "unit": m.unit, "source": m.table, **out}
+
+
+REST = "Kalanlar"  # ilk N dışındaki grupların toplandığı satır
+
+
+def _key(col: str) -> str:
+    return f"coalesce({ident(col)}::VARCHAR,'BELIRSIZ')"
+
+
+def _shifted(m: Metric, shift: str | int) -> str:
+    """Tabloyu tarihleri ileri alınmış olarak verir: "year" bir yıl, sayı o kadar gün.
+
+    Geçmiş satırlar böylece bugünkü dönemin dilimlerine birebir oturur.
+    """
+    d = ident(m.date)
+    step = "INTERVAL 1 YEAR" if shift == "year" else f"INTERVAL ({int(shift)}) DAY"
+    # 29 Şubat da 28 Şubat'a düşer; "son değer" göstergesinde aynı gün iki kez sayılmamalı.
+    leap = (f" WHERE NOT (month({d})=2 AND day({d})=29)"
+            if shift == "year" and m.kind == "last" else "")
+    return f"(SELECT * REPLACE ({d}+{step} AS {d}) FROM {m.table}{leap})"
+
+
+def _scope(m: Metric, period=None, grain=None, filters=None, shift=None) -> tuple[str, list]:
+    """Göstergenin satırları. Kolon adları tanımdan gelir, değerler parametredir."""
+    where, params = [], []
+    if period:
+        where.append(f"{ident(m.date)}>? AND {ident(m.date)}<=?")
+        params += period
+    for col, values in (filters or {}).items():
+        if not values:  # kart ve rapor filtresinin ortak değeri yok
+            where.append("false")
+            continue
+        where.append(f"{_key(col)} IN ({','.join('?' * len(values))})")
+        params += values
+    source = _shifted(m, shift) if shift else m.table
+    sql = f"SELECT * FROM {source}" + (f" WHERE {' AND '.join(where)}" if where else "")
+    if m.kind == "last":
+        parts = [ident(c) for c in m.entity]
+        if grain:
+            parts.append(f"date_trunc('{grain}',{ident(m.date)})")
+        sql += (f" QUALIFY {ident(m.date)}=max({ident(m.date)}) "
+                f"OVER (PARTITION BY {','.join(parts)})")
+    return sql, params
+
+
+def breakdown(
+    user: User, m: Metric, by: list[str], *, period=None, grain: str | None = None,
+    filters: dict[str, list[str]] | None = None, sort: str = "desc", limit: int | None = None,
+    fold: bool = False, prepared: dict[str, pa.Table] | None = None,
+    shift: str | int | None = None,
+) -> dict:
+    """Göstergeyi dönem, zaman dilimi, kırılım ve filtreyle hesaplar.
+
+    period: (başlangıç hariç, bitiş dahil). limit tek kırılımda ilk N grubu seçer; fold
+    kalan grupları silmek yerine tek satırda yeniden hesaplar. groups toplam grup sayısıdır.
+    shift: geçmişi bugünkü döneme taşır (bkz. _shifted); period yine bugünkü dönemdir.
+    Kolon adları ve grain çağıranca Metric tanımına göre doğrulanmış olmalıdır.
+    """
+    scope, params = _scope(m, period, grain, filters, shift)
+    value = f"round(({m.expr})::DOUBLE,{m.digits})"
+    way = "ASC" if sort == "asc" else "DESC"
+    ctes, source, keys, groups = [f"src AS ({scope})"], "src", [_key(c) for c in by], "NULL"
+    if limit and len(by) == 1:
+        k = keys[0]
+        ctes += [
+            f"ranked AS (SELECT {k} k, {value} v FROM src GROUP BY 1)",
+            f"best AS (SELECT k FROM ranked ORDER BY v {way} NULLS LAST, k LIMIT {int(limit)})",
+            f"cut AS (SELECT *, CASE WHEN {k} IN (SELECT k FROM best) THEN {k} "
+            f"ELSE '{REST}' END _k FROM src)" if fold else
+            f"cut AS (SELECT *, {k} _k FROM src WHERE {k} IN (SELECT k FROM best))",
+        ]
+        source, keys, groups = "cut", ["_k"], "(SELECT count(*) FROM ranked)"
+    cols = [f"date_trunc('{grain}',{ident(m.date)})::DATE AS period"] if grain else []
+    cols += [f"{k} AS {ident(c)}" for k, c in zip(keys, by, strict=True)]
+    n = len(cols)
+    group = f" GROUP BY {','.join(str(i + 1) for i in range(n))}" if n else ""
+    labels = [str(i + 1) for i in range(bool(grain), n)]
+    order = ["1"] if grain else []
+    if fold and source == "cut":
+        order.append(f"_k='{REST}'")
+    order += labels if sort == "label" else [f"{n + 1} {way} NULLS LAST", *labels]
+    out = run(
+        user,
+        f"WITH {', '.join(ctes)} SELECT "
+        f"{', '.join([*cols, f'{value} AS {ident(m.label)}', f'{groups} AS _groups'])} "
+        f"FROM {source}{group} ORDER BY {','.join(order)}",
+        params, tables=[m.table], prepared=prepared,
+    )
+    rows = out["rows"]
+    return {
+        **out,
+        "columns": out["columns"][:-1],
+        "rows": [r[:-1] for r in rows],
+        "groups": rows[0][-1] if rows else 0,
+    }

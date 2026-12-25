@@ -355,32 +355,70 @@ class Metric:
     # Tutarlar farklı para birimlerinde toplanmaz; bu boyut her sorguya eklenir.
     always: tuple[str, ...] = ()
     words: tuple[str, ...] = ()
+    date: str = ""  # zaman ekseni; boşsa gösterge güncel durumu verir
+    # sum: toplanır | last: günler arasında toplanmaz, dilimin son değeri alınır |
+    # ratio: hiçbir yönde toplanmaz, her kırılımda yeniden hesaplanır
+    kind: str = "sum"
+    entity: tuple[str, ...] = ()  # last: son değeri ayrı ayrı aranan varlık
+    needs: tuple[str, ...] = ()  # en az biri kırılım veya tek değerli filtre olmalı
+    signed: bool = False  # eksi değer alabilir; pay ve yığın olarak gösterilemez
+    custom: bool = True  # kullanıcı raporlarında seçilebilir
+    digits: int = 2  # sonucun ondalık hanesi
 
 
 METRICS: dict[str, Metric] = {
     m.name: m
     for m in (
         Metric(
-            "islem_hacmi", "Gerçekleşen işlem hacmi", "mart.araci_kurum_islem",
-            "sum(filled_volume)", "tutar",
-            ("order_date", "symbol", "instrument_type", "side", "channel"),
-            ("currency",), ("hacim", "islem", "emir"),
+            "islem_hacmi", "Gerçekleşen işlem hacmi", "mart.araci_kurum_emir",
+            "coalesce(sum(amount) FILTER (status='GERCEKLESTI'),0)", "tutar",
+            ("order_date", "symbol", "instrument_type", "sector", "side", "branch", "segment",
+             "customer_type", "channel"),
+            ("currency",), ("hacim", "islem", "emir"), date="order_date",
         ),
         Metric(
-            "emir_sayisi", "Emir sayısı", "mart.araci_kurum_islem",
-            "sum(order_count)::BIGINT", "adet",
-            ("order_date", "symbol", "instrument_type", "side", "channel", "currency"),
-            (), ("emir", "kanal"),
+            "emir_sayisi", "Emir sayısı", "mart.araci_kurum_emir",
+            "count(*)", "adet",
+            ("order_date", "symbol", "instrument_type", "sector", "side", "branch", "segment",
+             "customer_type", "status", "channel", "currency"),
+            (), ("emir", "kanal"), date="order_date",
         ),
         Metric(
-            "fon_buyuklugu", "Fon toplam değeri", "mart.pys_fon_ozet",
+            "gerceklesme_orani", "Emir gerçekleşme oranı", "mart.araci_kurum_emir",
+            "100.0*count(*) FILTER (status='GERCEKLESTI')"
+            "/nullif(count(*) FILTER (status<>'ACIK'),0)", "%",
+            ("symbol", "instrument_type", "sector", "side", "branch", "segment", "customer_type",
+             "channel"),
+            date="order_date", kind="ratio",
+        ),
+        Metric(
+            "islem_yapan_musteri", "İşlem yapan müşteri", "mart.araci_kurum_emir",
+            "count(DISTINCT customer_no)", "adet",
+            ("symbol", "instrument_type", "sector", "side", "branch", "segment", "customer_type",
+             "channel"),
+            date="order_date", kind="ratio",
+        ),
+        Metric(
+            "fon_buyuklugu", "Fon toplam değeri", "mart.pys_fon_akis",
             "sum(total_value)", "tutar", ("fund_code", "fund_name", "fund_type"),
             ("currency",), ("fon", "buyukluk"),
+            date="valuation_date", kind="last", entity=("fund_code",),
+        ),
+        Metric(
+            "net_fon_girisi", "Fonlara net para girişi", "mart.pys_fon_akis",
+            "sum(net_flow)", "tutar", ("fund_code", "fund_name", "fund_type"),
+            ("currency",), date="valuation_date", signed=True,
+        ),
+        Metric(
+            "fon_yatirimcisi", "Fon yatırımcısı (fon bazında toplam)", "mart.pys_fon_akis",
+            "sum(investor_count)::BIGINT", "adet", ("fund_code", "fund_name", "fund_type"),
+            date="valuation_date", kind="last", entity=("fund_code",),
         ),
         Metric(
             "fon_getiri_30g", "Fon 30 günlük getirisi", "mart.pys_fon_ozet",
             "max(return_30d_pct)", "%", ("fund_name",),
             ("fund_code",), ("fon", "getiri", "performans"),
+            kind="ratio", needs=("fund_name", "fund_code"), signed=True,
         ),
         Metric(
             "portfoy_degeri", "Portföy piyasa değeri", "mart.pys_portfoy_dagilim",
@@ -401,17 +439,30 @@ METRICS: dict[str, Metric] = {
         Metric(
             "mutabakat_istisnasi", "Mutabakat istisnası", "mart.araci_kurum_mutabakat",
             "count(*)", "adet", ("order_date", "symbol"),
-            ("reconciliation_status",), ("mutabakat", "takas", "fark"),
+            ("reconciliation_status",), ("mutabakat", "takas", "fark"), date="order_date",
         ),
         Metric(
             "islem_anomalisi", "Anomali olarak işaretlenen işlem", "mart.ml_islem_anomali",
             "count(*)", "adet", ("transaction_date", "currency"),
-            ("reason",), ("anomali", "supheli", "olagandisi"),
+            ("reason",), ("anomali", "supheli", "olagandisi"), date="transaction_date",
         ),
         Metric(
             "hacim_tahmini", "Günlük TRY hacmi: gerçekleşen ve tahmin", "mart.ml_hacim_tahmin",
             "sum(volume)", "tutar", (),
-            ("kind", "forecast_date"), ("tahmin", "ongoru"),
+            ("kind", "forecast_date"), ("tahmin", "ongoru"), custom=False,
+        ),
+        Metric(
+            "aktif_musteri", "Aktif müşteri", "staging.customer",
+            "count(*) FILTER (status='AKTIF')", "adet",
+            ("segment", "risk_profile", "customer_type"),
+        ),
+        Metric(
+            "risk_olayi", "Risk olayı", "staging.risk_event",
+            "count(*)", "adet", ("event_type", "severity", "status"), date="event_date",
+        ),
+        Metric(
+            "musteri_temasi", "Müşteri teması", "staging.crm_activity",
+            "count(*)", "adet", ("activity_type", "channel"), date="activity_date",
         ),
         Metric(
             "belge_sayisi", "Belge sayısı", "staging.document",

@@ -35,6 +35,34 @@ CREATE TABLE IF NOT EXISTS audit(
   target TEXT, outcome TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS embeddings(key TEXT PRIMARY KEY, vector BLOB);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS custom_report(
+  id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, title TEXT NOT NULL,
+  definition TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_custom_report_owner ON custom_report(owner_id);
+CREATE TABLE IF NOT EXISTS custom_report_share(
+  report_id TEXT, group_id INTEGER, owner_name TEXT,
+  PRIMARY KEY(report_id, group_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_custom_report_share_group ON custom_report_share(group_id);
+CREATE TABLE IF NOT EXISTS custom_report_version(
+  report_id TEXT, version INTEGER, title TEXT, definition TEXT, saved_at TEXT,
+  PRIMARY KEY(report_id, version));
+CREATE TABLE IF NOT EXISTS custom_report_schedule(
+  report_id TEXT, user_id INTEGER, username TEXT, every TEXT, hour INTEGER, next_at TEXT,
+  attempts INTEGER DEFAULT 0, last_at TEXT, last_status TEXT, last_error TEXT,
+  PRIMARY KEY(report_id, user_id));
+CREATE TABLE IF NOT EXISTS custom_alert(
+  id TEXT PRIMARY KEY, user_id INTEGER, username TEXT, metric TEXT, days INTEGER,
+  currency TEXT, filters TEXT, op TEXT, threshold REAL, mail INTEGER, state TEXT,
+  last_state TEXT, value REAL, error TEXT, stamp TEXT, checked_at TEXT, changed_at TEXT,
+  mail_left INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ix_custom_alert_user ON custom_alert(user_id);
+CREATE TABLE IF NOT EXISTS dataset(
+  id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, owner_name TEXT, title TEXT NOT NULL,
+  file_name TEXT, columns TEXT NOT NULL, date_column TEXT, rows INTEGER, first TEXT, last TEXT,
+  version INTEGER NOT NULL, created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_dataset_owner ON dataset(owner_id);
+CREATE TABLE IF NOT EXISTS dataset_share(
+  dataset_id TEXT, group_id INTEGER, PRIMARY KEY(dataset_id, group_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ix_runs_started ON runs(started_at);
 CREATE INDEX IF NOT EXISTS ix_quality_run ON quality(run_id);
 """

@@ -13,6 +13,60 @@ export function h(tag, props = {}, ...children) {
   return el
 }
 
+// 16 piksellik çizgi ikonlar
+const ICONS = {
+  // Ekranlar rotalarıyla, menü grupları adlarıyla eşleşir.
+  '/yonetici': 'M2 12a6 6 0 1 1 12 0zM8 12l2.5-4',
+  '/gelir': 'M2 14h12M4 12V8M8 12V5M12 12V2',
+  '/uyarilar': 'M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 14.5h3',
+  '/islemler': 'M2 5h11M10 2l3 3-3 3M14 11H3M6 8l-3 3 3 3',
+  '/subeler': 'M3 14V2h7v12M10 6h3v8M1 14h14M5 5h3M5 8h3M5 11h3',
+  '/kredi': 'M1.5 3.5h13v9h-13zM1.5 6.5h13M4 10h3',
+  '/fonlar': 'M2 2v12h12M4 10l3-3 2 2 5-5',
+  '/fon-360': 'M7 3a5.5 5.5 0 1 0 6 6H7zM9.5 1.5a5 5 0 0 1 5 5h-5z',
+  '/musteriler': 'M6 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.5 14v-1a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v1M10.5 3a2.5 2.5 0 0 1 0 5M12 10a3 3 0 0 1 2.5 3v1',
+  '/musteri-360': 'M2 2h12v12H2zM8 8.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM4.500 14a3.500 3.500 0 0 1 7 0',
+  '/risk': 'M8 2l6.5 12h-13zM8 6.5V10M8 11.5v1',
+  '/uyum': 'M8 1.5l5.5 2V8c0 3.5-2.5 5.5-5.5 6.5C5 13.5 2.5 11.5 2.5 8V3.5zM5.5 8l2 2 3.5-3.5',
+  '/raporlarim': 'M3 2h10v12H3zM5.5 5h5M5.5 8h5M5.5 11h3',
+  '/tasarim': 'M3 13l.7-3L11 2.7 13.300 5 6 12.300zM9.300 4.400l2.300 2.300',
+  '/dosyalarim': 'M3 2h6l4 4v8H3zM9 2v4h4M8 12.500V8M6 9.800L8 7.800l2 2',
+  '/ai': 'M2 3h12v8H8l-3 3v-3H2zM5 6h6M5 8.500h4',
+  '/modeller': 'M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2',
+  '/veri-hatti': 'M2 3h4v4H2zM10 9h4v4h-4zM6 5h2v6h2',
+  '/kaynaklar': 'M3 4c0-1 2-2 5-2s5 1 5 2-2 2-5 2-5-1-5-2zM3 4v8c0 1 2 2 5 2s5-1 5-2V4M3 8c0 1 2 2 5 2s5-1 5-2',
+  '/calismalar': 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM6.5 5.5l4 2.5-4 2.5z',
+  '/kalite': 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM5.5 8l2 2 3.5-3.5',
+  '/katalog': 'M3 2h10v12H3zM6 2v12M8 5h3M8 8h3',
+  '/vault': 'M8 1.5l5.5 3.2v6.6L8 14.5l-5.5-3.2V4.7zM2.5 4.7L8 8l5.5-3.3M8 8v6.5',
+  '/analitik': 'M2 3h12v10H2zM2 6.5h12M6 6.5V13M10 6.5V13',
+  '/sorgu': 'M2 3h12v10H2zM4.5 6l2 2-2 2M8 10.500h3',
+  '/platform': 'M2 3h12v4H2zM2 9h12v4H2zM4 5h1M4 11h1',
+  '/denetim': 'M4 3h8v11H4zM6 1.5h4V4H6zM6 7h4M6 10h4',
+  '/kilavuz': 'M8 4C6.500 2.500 4 2.500 2 3v10c2-.5 4.500-.5 6 1 1.500-1.500 4-1.500 6-1V3c-2-.5-4.500-.5-6 1zM8 4v10',
+  '/api-dokumani': 'M5 4L1.500 8 5 12M11 4l3.500 4-3.500 4M9 3L7 13',
+  bi: 'M2 14h12M4 12V8M8 12V3M12 12V6', lake: 'M3 4c0-1 2-2 5-2s5 1 5 2-2 2-5 2-5-1-5-2zM3 4v8c0 1 2 2 5 2s5-1 5-2V4M3 8c0 1 2 2 5 2s5-1 5-2', dys: 'M1.500 13V3h5l1.500 2h6.500v8zM5 8h6M5 10.500h4',
+  help: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM6 6.500a2 2 0 1 1 2.800 1.800C8.200 8.600 8 9 8 9.500M8 11v1',
+  '/profil': 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2.5 14a5.5 5.5 0 0 1 11 0',
+  '/ayarlar': 'M2 4h6M12 4h2M2 12h2M8 12h6M8 2.500h4v3H8zM4 10.500h4v3H4z',
+  'apps': 'M2 2h2v2h-2zM7 2h2v2h-2zM12 2h2v2h-2zM2 7h2v2h-2zM7 7h2v2h-2zM12 7h2v2h-2zM2 12h2v2h-2zM7 12h2v2h-2zM12 12h2v2h-2z',
+  'logout': 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3',
+  'Yönetim': 'M2 2h5v7H2zM9 2h5v4H9zM9 8h5v6H9zM2 11h5v3H2z', 'Aracı kurum': 'M2 2v12h12M4 11l3-4 3 2 4-5',
+  'Portföy yönetimi': 'M7 3a5.5 5.5 0 1 0 6 6H7zM9.500 1.500a5 5 0 0 1 5 5h-5z',
+  'Müşteri': 'M6 8a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM1.500 14v-1a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v1M10.500 3a2.500 2.500 0 0 1 0 5M12 10a3 3 0 0 1 2.500 3v1',
+  'Risk ve uyum': 'M8 2l6.500 12h-13zM8 6.500V10M8 11.500v1', 'Kişisel': 'M3 2h10v12H3zM5.500 5h5M5.500 8h5M5.500 11h3',
+  'Yapay zekâ': 'M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2',
+  'Veri akışı': 'M2 3h4v4H2zM10 9h4v4h-4zM6 5h2v6h2', 'Keşif': 'M7 2a5 5 0 1 0 0 10A5 5 0 0 0 7 2zM10.500 10.500l4 4',
+  'Yönetişim': 'M2 3h12v4H2zM2 9h12v4H2zM4 5h1M4 11h1', home: 'M2 8l6-6 6 6M4 7v7h8V7',
+   menu: 'M2 4h12M2 8h12M2 12h12', arrow: 'M2 8h11M9 4l4 4-4 4', launch: 'M4 12l8-8M6 4h6v6', view: 'M1.5 8C3 5 5.300 3.500 8 3.500S13 5 14.500 8C13 11 10.700 12.500 8 12.500S3 11 1.500 8zM8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', theme: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 2v12M10 2.500v11M12 4v8' }
+export function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg', el = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path')
+  el.setAttribute('viewBox', '0 0 16 16'); el.setAttribute('class', 'icon'); el.setAttribute('aria-hidden', 'true')
+  path.setAttribute('d', ICONS[name] ?? ICONS.menu)
+  el.append(path)
+  return el
+}
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message)

@@ -1,13 +1,15 @@
-// Bağımlılıksız SVG grafikleri (lacivert rapor zemini için). CSP gereği satır içi stil yok.
+// Bağımlılıksız SVG grafikleri (açık ve koyu zemin için). CSP gereği satır içi stil yok.
 import { h } from './ui.js'
 
 // Kategorik sıra renk körlüğü ayrımı için sabittir; varlık–renk eşlemesi dönemle değişmez.
-export const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']
-export const STATUS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3d' }
-export const MUTED = '#5d7890'
-const SURFACE = '#10263b'
-const SEQ = ['#16344f', '#1757ac', '#338ced', '#9dc8f7']
-const DIV = ['#eb6263', '#7e3f4b', '#2b3f52', '#28609c', '#338ced']
+export const SERIES = ['#0f62fe', '#009d9a', '#a56eff', '#b28600', '#ee5396', '#24a148', '#8a3ffc', '#eb6200']
+// Yön renkleri serilerden ayrıdır: marka mavisi artı değer gibi okunmasın.
+export const UP = '#009d9a', DOWN = '#fa4d56'
+export const STATUS = { good: '#24a148', warning: '#f1c21b', critical: '#da1e28' }
+export const MUTED = '#8d8d8d'
+// Seri renkleri iki zeminde de doğrulanmıştır; yalnız ölçek uçları ve ara tonlar temaya göre değişir.
+const seq = () => (window.theme.dark ? ['#001d6c', '#0043ce', '#4589ff', '#d0e2ff'] : ['#edf5ff', '#a6c8ff', '#4589ff', '#002d9c'])
+const div = () => (window.theme.dark ? [DOWN, '#7d3a3f', '#393939', '#1c6664', UP] : [DOWN, '#ffb3b8', '#e0e0e0', '#a9d8d6', UP])
 
 const nf = (o) => new Intl.NumberFormat('tr-TR', o)
 const short = nf({ maximumFractionDigits: 1 })
@@ -71,18 +73,28 @@ const hover = (el, title, rows) => {
 // --- Yardımcılar ------------------------------------------------------------
 
 /** Genişliğe göre yeniden çizilen kapsayıcı. Giriş animasyonu yalnız ilk çizimde oynar. */
-function plot(height, label, draw) {
+function plot(height, label, draw, least = height) {
   const el = h('div', { class: 'plot' })
-  let last = 0
+  let last = 0, lastH = 0
   const paint = () => {
     const w = Math.round(el.clientWidth)
-    if (!w || Math.abs(w - last) < 2) return
-    const svg = s('svg', { viewBox: `0 0 ${w} ${height}`, role: 'img', 'aria-label': label, class: last ? '' : 'enter' })
+    // Tam ekran kartında çizim boş yüksekliği doldurur; yazılar en çok 1,5 kat büyür.
+    // Tasarımcı tuvalinde (.fit) çizim, kutunun yüksekliğine uyar; least altına inmez.
+    const full = el.closest('.card.zoomed'), fit = !full && el.closest('.fit')
+    if (fit) el.style.minHeight = `${least}px`
+    const room = full || fit ? el.clientHeight : 0
+    if (!w || (Math.abs(w - last) < 2 && Math.abs(room - lastH) < 2)) return
+    const zoom = full ? Math.max(1, Math.min(1.5, room / height, w / 640)) : 1
+    const W = Math.round(w / zoom), H = full ? Math.max(height, Math.floor(room / zoom)) : fit ? Math.max(least, room) : height
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label, class: last ? '' : 'enter' })
     last = w
-    draw(svg, w, height)
+    lastH = room
+    draw(svg, W, H)
     el.replaceChildren(svg)
   }
   new ResizeObserver(paint).observe(el)
+  el.addEventListener('repaint', paint) // tam ekran geçişi
+  el.addEventListener('recolor', () => { lastH = -9; paint() }) // tema değişti
   setTimeout(paint) // ilk çizim ekran karesini beklemez (arka plandaki sekme, yazdırma)
   el.style.minHeight = `${height}px`
   return el
@@ -90,9 +102,9 @@ function plot(height, label, draw) {
 
 const text = (x, y, value, props = {}) => s('text', { x, y, ...props }, value)
 let ruler
-const widthOf = (t, size = 11) => {
+const widthOf = (t, size = 12) => {
   ruler ??= document.createElement('canvas').getContext('2d')
-  ruler.font = `600 ${size}px "Segoe UI", system-ui, sans-serif`
+  ruler.font = `600 ${size}px "IBM Plex Sans", "Segoe UI", system-ui, sans-serif`
   return ruler.measureText(t).width
 }
 const clip = (t, max, size) => {
@@ -119,13 +131,9 @@ function mix(stops, t) {
 }
 const inkOn = (hex) => {
   const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2)
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#081624' : '#ffffff'
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#1a1a1c' : '#ffffff'
 }
-// Uçları yuvarlatılmış sütun: yalnız veri ucu yuvarlaktır, taban düzdür.
-function column(x, w, y0, y1) {
-  const r = Math.min(4, w / 2, Math.abs(y0 - y1)), d = y1 < y0 ? 1 : -1
-  return `M${x},${y0}V${y1 + d * r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + d * r}V${y0}Z`
-}
+const column = (x, w, y0, y1) => `M${x},${y0}V${y1}H${x + w}V${y0}Z`
 
 export function legend(items) {
   return h('div', { class: 'viz-legend' }, items.map(([label, color, onHover]) => {
@@ -142,15 +150,15 @@ export function legend(items) {
 
 // --- Zaman serisi -----------------------------------------------------------
 
-/** kind: area (yığılmış) | line | column (yığılmış, negatif destekli). series: {label,color,values} */
-export function timeChart({ xs, series, kind = 'line', format = fmt.int, axis = format, height = 260, bucket, label, glow, total, signColors }) {
+/** kind: area (yığılmış) | line | column (yığılmış, negatif destekli). series: {label,color,values,dash}. grouped: sütunlar yan yana. */
+export function timeChart({ xs, series, kind = 'line', format = fmt.int, axis = format, height = 260, bucket, label, glow, total, signColors, grouped }) {
   const nodes = []
-  const stacked = kind !== 'line'
+  const stacked = kind !== 'line' && !grouped
   const n = xs.length
   const el = plot(height, label, (svg, W, H) => {
     const sums = xs.map((_, i) => series.reduce((a, x) => a + Math.max(0, x.values[i] ?? 0), 0))
     const all = series.flatMap((x) => x.values.filter((v) => v != null))
-    const lo = Math.min(...(stacked ? [0] : []), ...all), hi = Math.max(...(stacked ? [0, ...sums] : []), ...all)
+    const lo = Math.min(...(kind !== 'line' ? [0] : []), ...all), hi = Math.max(...(stacked ? sums : []), ...(kind !== 'line' ? [0] : []), ...all)
     const ys = ticks(lo, hi)
     const left = Math.max(...ys.map((v) => widthOf(axis(v)))) + 14
     const box = { l: left, r: W - 10, t: 12, b: H - 26 }
@@ -167,14 +175,15 @@ export function timeChart({ xs, series, kind = 'line', format = fmt.int, axis = 
       const g = s('g', { class: 'series' })
       nodes.push(g)
       if (kind === 'column') {
-        const w = Math.min(28, Math.max(2, band - (band > 6 ? 3 : 1)))
+        const many = grouped ? series.length : 1, w = Math.min(28, Math.max(1.5, (band * (grouped ? 0.84 : 1) - (band > 6 ? 3 : 1)) / many))
+        const off = (k - (many - 1) / 2) * w * (grouped ? 1 : 0)
         item.values.forEach((v, i) => {
           if (!v) return
-          const from = v > 0 ? base[i] : 0
+          const from = v > 0 && !grouped ? base[i] : 0, cx = x(i) + off
           if (v > 0) base[i] += v
-          const top = !series.slice(k + 1).some((o) => o.values[i] > 0)
+          const top = grouped || !series.slice(k + 1).some((o) => o.values[i] > 0)
           const y0 = y(from) - (from ? 1 : 0), y1 = y(from + v) + (top ? 0 : 1)
-          const bar = s('path', { d: top ? column(x(i) - w / 2, w, y0, y1) : `M${x(i) - w / 2},${y0}V${Math.min(y0, y1)}H${x(i) + w / 2}V${y0}Z`, fill: signColors ? (v < 0 ? SERIES[7] : SERIES[0]) : item.color, class: 'grow' })
+          const bar = s('path', { d: top ? column(cx - w / 2, w - (grouped && w > 4 ? 1 : 0), y0, y1) : `M${cx - w / 2},${y0}V${Math.min(y0, y1)}H${cx + w / 2}V${y0}Z`, fill: signColors ? (v < 0 ? DOWN : UP) : item.color, class: 'grow' })
           bar.style.transformOrigin = `0 ${y(0)}px`
           bar.style.animationDelay = `${(i / n) * 350}ms`
           g.append(bar)
@@ -188,13 +197,13 @@ export function timeChart({ xs, series, kind = 'line', format = fmt.int, axis = 
           svg.append(s('defs', {}, s('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 }, s('stop', { offset: 0, 'stop-color': item.color, 'stop-opacity': series.length > 1 ? 0.75 : 0.5 }), s('stop', { offset: 1, 'stop-color': item.color, 'stop-opacity': series.length > 1 ? 0.35 : 0.02 }))))
           g.append(s('path', { d: line + low.map((v, i) => `L${x(n - 1 - i)},${y(low[n - 1 - i])}`).join('') + 'Z', fill: `url(#${id})`, class: 'fade' }))
         }
-        g.append(s('path', { d: line, fill: 'none', stroke: item.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', pathLength: 1, class: glow ? 'draw glow' : 'draw' }))
+        g.append(s('path', { d: line, fill: 'none', stroke: item.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...(item.dash ? { 'stroke-dasharray': '6 5', class: 'fade' } : { pathLength: 1, class: glow ? 'draw glow' : 'draw' }) }))
       }
       svg.append(g)
     })
 
     const guide = s('line', { y1: box.t, y2: box.b, class: 'guide', visibility: 'hidden' })
-    const dots = kind === 'column' ? [] : series.map((o) => s('circle', { r: 4.5, fill: o.color, stroke: SURFACE, 'stroke-width': 2, visibility: 'hidden' }))
+    const dots = kind === 'column' ? [] : series.map((o) => s('circle', { r: 4.5, fill: o.color, stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' }))
     const hit = s('rect', { x: box.l, y: 0, width: Math.max(0, box.r - box.l), height: H, fill: 'transparent' })
     hit.addEventListener('pointermove', (e) => {
       const r = svg.getBoundingClientRect()
@@ -209,13 +218,13 @@ export function timeChart({ xs, series, kind = 'line', format = fmt.int, axis = 
         dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', y(stacked ? (acc += v) : v))
       })
       const rows = series.map((o) => [signColors ? null : o.color, o.label, o.values[i] == null ? '—' : format(o.values[i]), o.values[i] ?? -Infinity])
-      if (!stacked) rows.sort((a, b) => b[3] - a[3])
+      if (kind === 'line') rows.sort((a, b) => b[3] - a[3])
       if (total && series.length > 1) rows.push([null, 'Toplam', format(series.reduce((a, o) => a + (o.values[i] ?? 0), 0))])
       tip(e, fullLabel(xs[i], bucket), rows)
     })
     hit.addEventListener('pointerleave', () => { hideTip(); [guide, ...dots].forEach((d) => d.setAttribute('visibility', 'hidden')) })
     svg.append(guide, ...dots, hit)
-  })
+  }, 76)
   if (series.length < 2) return el
   const focus = (k) => (on) => nodes.forEach((g, i) => g.classList.toggle('dim', on && i !== k))
   return h('div', {}, el, legend(series.map((o, k) => [o.label, o.color, focus(k)])))
@@ -278,7 +287,7 @@ export function sankey({ rows, colors, heads, names = (v) => v, format = fmt.tl,
       const last = d === depth - 1
       front.append(text(last ? xOf(d) + nodeW : xOf(d), 14, heads[d], { class: 'head', 'text-anchor': last ? 'end' : 'start' }))
       for (const [k, p] of layer) {
-        front.append(hover(s('rect', { x: xOf(d), y: p.y, width: nodeW, height: Math.max(2, p.h), rx: 3, fill: d ? '#c4d1dc' : colors[k] ?? MUTED }), names(k), [[null, heads[d], format(p.v)], [null, 'Pay', fmt.pct((100 * p.v) / total)]]))
+        front.append(hover(s('rect', { x: xOf(d), y: p.y, width: nodeW, height: Math.max(2, p.h), fill: d ? 'var(--node)' : colors[k] ?? MUTED }), names(k), [[null, heads[d], format(p.v)], [null, 'Pay', fmt.pct((100 * p.v) / total)]]))
         if (p.h < 9) continue
         const cy = p.y + p.h / 2
         front.append(text(xOf(d) + nodeW + 8, cy + (p.h > 30 ? -2 : 4), clip(names(k), last ? pad - 8 : xOf(1) - nodeW - 12, 12), { class: 'name halo' }))
@@ -291,7 +300,8 @@ export function sankey({ rows, colors, heads, names = (v) => v, format = fmt.tl,
 
 // --- Ağaç haritası ----------------------------------------------------------
 
-/** items: {label, note, value, change, title}. Alan = değer, renk = değişim (mavi +, kırmızı −). */
+/** items: {label, note, value, change, title}. Alan = değer, renk = değişim (mavi +, kırmızı −).
+ *  color ve rows verilirse renk ve ipucu satırları oradan gelir. */
 export function treemap({ items, height = 340, format = fmt.tl, label }) {
   const span = Math.max(1, ...items.map((i) => Math.abs(i.change ?? 0)))
   const el = plot(height, label, (svg, W, H) => {
@@ -309,36 +319,40 @@ export function treemap({ items, height = 340, format = fmt.tl, label }) {
         const len = i.area / thick
         const [tx, ty, tw, th] = w >= ht ? [x, y + at, thick, len] : [x + at, y, len, thick]
         at += len
-        const fill = i.change == null ? DIV[2] : mix(DIV, 0.5 + i.change / span / 2)
+        const fill = i.color ?? (i.change == null ? div()[2] : mix(div(), 0.5 + i.change / span / 2))
         const ink = inkOn(fill), size = Math.max(11, Math.min(22, tw / 5.5, th / 3))
-        const cell = s('g', { class: 'pop' }, s('rect', { x: tx + 1, y: ty + 1, width: Math.max(0, tw - 2), height: Math.max(0, th - 2), rx: 5, fill }))
+        const cell = s('g', { class: 'pop' }, s('rect', { x: tx + 1, y: ty + 1, width: Math.max(0, tw - 2), height: Math.max(0, th - 2), fill }))
         cell.style.animationDelay = `${n++ * 30}ms`
         if (tw > 44 && th > 24) cell.append(text(tx + 10, ty + size + 7, clip(i.label, tw - 16, size), { fill: ink, 'font-size': size, class: 'strong' }))
         if (tw > 50 && th > size + 32 && i.change != null) cell.append(text(tx + 10, ty + size + 25, fmt.delta(i.change), { fill: ink, 'font-size': 12.5 }))
         if (tw > 80 && th > size + 58) cell.append(text(tx + 10, ty + th - 11, clip(i.note, tw - 18, 11), { fill: ink, 'font-size': 11, opacity: 0.85 }))
-        svg.append(hover(cell, i.title, [[null, 'Sektör', i.note], [null, 'Hacim', format(i.value)], [fill, 'Fiyat değişimi', i.change == null ? '—' : fmt.delta(i.change)]]))
+        svg.append(hover(cell, i.title, i.rows ?? [[null, 'Sektör', i.note], [null, 'Hacim', format(i.value)], [fill, 'Fiyat değişimi', i.change == null ? '—' : fmt.delta(i.change)]]))
       }
       if (w >= ht) { x += thick; w -= thick } else { y += thick; ht -= thick }
       rest = rest.slice(k)
     }
-  })
-  return h('div', {}, el, scaleKey(DIV, fmt.delta(-span), fmt.delta(span)))
+  }, 80)
+  if (items.every((i) => i.color)) return el
+  return h('div', {}, el, scaleKey(div, fmt.delta(-span), fmt.delta(span)))
 }
 
 function scaleKey(stops, from, to) {
   const bar = h('i', { class: 'ramp' })
-  bar.style.background = `linear-gradient(90deg, ${stops.join(',')})`
+  const fill = () => { bar.style.background = `linear-gradient(90deg, ${stops().join(',')})` }
+  fill()
+  bar.addEventListener('recolor', fill)
   return h('div', { class: 'viz-legend' }, h('span', {}, from, bar, to))
 }
 
 // --- Isı haritası -----------------------------------------------------------
 
 /** value(r,c) → sayı|null. diverging: sıfır ortalı renk. */
-export function heatmap({ rows, cols, value, format = fmt.int, diverging, label, cell = 34, unit = '' }) {
+export function heatmap({ rows, cols, value, format = fmt.int, diverging, label, cell: size = 34, unit = '' }) {
   const all = rows.flatMap((_, r) => cols.map((_, c) => value(r, c))).filter((v) => v != null)
   const max = Math.max(...all.map(Math.abs), 0) || 1
-  const height = rows.length * cell + 24
-  const el = plot(height, label, (svg, W) => {
+  const height = rows.length * size + 24
+  const el = plot(height, label, (svg, W, H) => {
+    const cell = (H - 24) / rows.length
     const left = Math.min(W * 0.34, Math.max(...rows.map((r) => widthOf(r, 12))) + 12)
     const cw = (W - left) / cols.length
     const step = Math.ceil(Math.max(...cols.map((c) => widthOf(c))) + 6 > cw ? (Math.max(...cols.map((c) => widthOf(c))) + 6) / cw : 1)
@@ -347,8 +361,8 @@ export function heatmap({ rows, cols, value, format = fmt.int, diverging, label,
       svg.append(text(0, 24 + cell * (r + 0.5) + 4, clip(name, left - 8, 12), { class: 'name' }))
       cols.forEach((c, i) => {
         const v = value(r, i)
-        const fill = v == null ? '#132c43' : diverging ? mix(DIV, 0.5 + v / max / 2) : mix(SEQ, v / max)
-        const g = s('g', { class: 'pop' }, s('rect', { x: left + cw * i + 1, y: 24 + cell * r + 1, width: Math.max(0, cw - 2), height: cell - 2, rx: 4, fill }))
+        const fill = v == null ? 'var(--surface-2)' : diverging ? mix(div(), 0.5 + v / max / 2) : mix(seq(), v / max)
+        const g = s('g', { class: 'pop' }, s('rect', { x: left + cw * i + 1, y: 24 + cell * r + 1, width: Math.max(0, cw - 2), height: cell - 2, fill }))
         g.style.animationDelay = `${(r + i) * 22}ms`
         const shown = v == null ? '' : format(v)
         if (widthOf(shown) + 6 < cw) g.append(text(left + cw * (i + 0.5), 24 + cell * (r + 0.5) + 4, shown, { 'text-anchor': 'middle', fill: inkOn(fill), 'font-size': 11, class: 'strong' }))
@@ -356,7 +370,7 @@ export function heatmap({ rows, cols, value, format = fmt.int, diverging, label,
       })
     })
   })
-  return h('div', {}, el, diverging ? scaleKey(DIV, format(-max), format(max)) : scaleKey(SEQ, format(0), format(max)))
+  return h('div', {}, el, diverging ? scaleKey(div, format(-max), format(max)) : scaleKey(seq, format(0), format(max)))
 }
 
 // --- Halka, çubuk, gösterge, kabarcık ---------------------------------------
@@ -382,8 +396,8 @@ export function donut({ items, format = fmt.tl, center, caption, label }) {
 
 /** Yatay çubuk. signed: sıfır ortalı, mavi + / kırmızı −. */
 export function hbars({ items, format = fmt.tl, signed: both, label, color = SERIES[0], unit = 'Değer' }) {
-  const row = 34
-  return plot(items.length * row + 6, label, (svg, W) => {
+  return plot(items.length * 34 + 6, label, (svg, W, H) => {
+    const row = Math.min(96, (H - 6) / items.length), thick = Math.min(36, row - 14), pad = (row - thick) / 2, mid = row / 2 + 5
     const names = Math.min(W * 0.32, Math.max(...items.map((i) => widthOf(i.label, 12.5))) + 14)
     const vals = Math.max(...items.map((i) => widthOf(format(i.value), 12))) + 10
     const max = Math.max(...items.map((i) => Math.abs(i.value))) || 1
@@ -393,19 +407,78 @@ export function hbars({ items, format = fmt.tl, signed: both, label, color = SER
     const x0 = names + (minus ? vals + room : 0)
     if (both) svg.append(s('line', { x1: x0, x2: x0, y1: 0, y2: items.length * row, class: 'base' }))
     items.forEach((i, k) => {
-      const len = Math.max(2, (Math.abs(i.value) / max) * room), neg = both && i.value < 0, y = k * row + 7, rr = Math.min(4, len)
-      const d = neg
-        ? `M${x0},${y}H${x0 - len + rr}Q${x0 - len},${y} ${x0 - len},${y + rr}V${y + 20 - rr}Q${x0 - len},${y + 20} ${x0 - len + rr},${y + 20}H${x0}Z`
-        : `M${x0},${y}H${x0 + len - rr}Q${x0 + len},${y} ${x0 + len},${y + rr}V${y + 20 - rr}Q${x0 + len},${y + 20} ${x0 + len - rr},${y + 20}H${x0}Z`
-      const fill = i.color ?? (neg ? SERIES[7] : color)
+      const len = Math.max(2, (Math.abs(i.value) / max) * room), neg = both && i.value < 0, y = k * row + pad
+      const d = `M${x0},${y}H${neg ? x0 - len : x0 + len}V${y + thick}H${x0}Z`
+      const fill = i.color ?? (neg ? DOWN : both ? UP : color)
       const bar = s('path', { d, fill, class: 'wide' })
       bar.style.transformOrigin = `${x0}px 0`
       bar.style.animationDelay = `${k * 50}ms`
       svg.append(hover(s('g', {}, s('rect', { x: 0, y: k * row, width: W, height: row, fill: 'transparent' }),
-        text(0, y + 15, clip(i.label, names - 10, 12.5), { class: 'name' }), bar,
-        text(neg ? x0 - len - 6 : x0 + len + 6, y + 15, format(i.value), { 'text-anchor': neg ? 'end' : 'start', class: 'value' })), i.title ?? i.label, [[fill, unit, format(i.value)]]))
+        text(0, k * row + mid, clip(i.label, names - 10, 12.5), { class: 'name' }), bar,
+        text(neg ? x0 - len - 6 : x0 + len + 6, k * row + mid, format(i.value), { 'text-anchor': neg ? 'end' : 'start', class: 'value' })), i.title ?? i.label, [[fill, unit, format(i.value)]]))
     })
-  })
+  }, items.length * 24 + 6)
+}
+
+/** Dikey çubuk (kategori). signed: eksi değerler kırmızıdır. */
+export function vbars({ items, format = fmt.int, label, unit = 'Değer', height = 280 }) {
+  return plot(height, label, (svg, W, H) => {
+    const all = items.map((i) => i.value), ys = ticks(Math.min(0, ...all), Math.max(0, ...all))
+    const box = { l: Math.max(...ys.map((v) => widthOf(format(v)))) + 14, r: W - 6, t: 18, b: H - 24 }
+    const y = (v) => box.b - ((v - ys[0]) / (ys.at(-1) - ys[0])) * (box.b - box.t)
+    const band = (box.r - box.l) / items.length, w = Math.min(64, band * 0.68)
+    svg.append(...ys.map((v) => [s('line', { x1: box.l, x2: box.r, y1: y(v), y2: y(v), class: v === 0 ? 'base' : 'grid' }), text(box.l - 8, y(v) + 4, format(v), { 'text-anchor': 'end', class: 'tick' })]).flat())
+    items.forEach((i, k) => {
+      const mid = box.l + band * (k + 0.5), fill = i.value < 0 ? DOWN : items.some((x) => x.value < 0) ? UP : SERIES[0], shown = format(i.value)
+      const bar = s('path', { d: column(mid - w / 2, w, y(0), y(i.value)), fill, class: 'grow' })
+      bar.style.transformOrigin = `0 ${y(0)}px`
+      bar.style.animationDelay = `${k * 30}ms`
+      svg.append(hover(s('g', {}, s('rect', { x: box.l + band * k, y: 0, width: band, height: H, fill: 'transparent' }), bar,
+        widthOf(shown, 12) + 4 < band && text(mid, i.value < 0 ? y(i.value) + 14 : y(i.value) - 5, shown, { 'text-anchor': 'middle', class: 'value' }),
+        text(mid, H - 6, clip(i.label, band - 6), { 'text-anchor': 'middle', class: 'tick' })), i.label, [[fill, unit, shown]]))
+    })
+  }, 110)
+}
+
+/** Yan yana çubuklar: her satırda birden çok gösterge veya dönem. items: {label, values}; series: {label, color}. */
+export function groupBars({ items, series, format = fmt.int, label, vertical, height = 280 }) {
+  const n = series.length, all = items.flatMap((i) => i.values.filter((v) => v != null))
+  const tipRows = (i) => series.map((o, k) => [o.color, o.label, i.values[k] == null ? '—' : format(i.values[k])])
+  const across = (svg, W, H) => {
+    const row = Math.min(120, (H - 6) / items.length), thick = Math.min(22, (row - 10) / n), pad = (row - thick * n) / 2
+    const names = Math.min(W * 0.32, Math.max(...items.map((i) => widthOf(i.label, 12.5))) + 14)
+    const vals = Math.max(...all.map((v) => widthOf(format(v), 12))) + 10, lo = Math.min(0, ...all), hi = Math.max(0, ...all)
+    const left = names + (lo < 0 ? vals : 0), scale = (W - left - vals) / (hi - lo || 1), x = (v) => left + (v - lo) * scale
+    if (lo < 0) svg.append(s('line', { x1: x(0), x2: x(0), y1: 0, y2: items.length * row, class: 'base' }))
+    items.forEach((i, r) => svg.append(hover(s('g', {}, s('rect', { x: 0, y: r * row, width: W, height: row, fill: 'transparent' }),
+      text(0, r * row + row / 2 + 5, clip(i.label, names - 10, 12.5), { class: 'name' }),
+      i.values.map((v, k) => {
+        if (v == null) return null
+        const y = r * row + pad + k * thick, end = v ? x(v) + (Math.abs(x(v) - x(0)) < 2 ? Math.sign(v) * 2 : 0) : x(0)
+        return [s('path', { d: `M${x(0)},${y}H${end}V${y + thick - 1}H${x(0)}Z`, fill: series[k].color, class: 'fade' }),
+          thick >= 11 && text(end + (v < 0 ? -6 : 6), y + thick / 2 + 4, format(v), { 'text-anchor': v < 0 ? 'end' : 'start', class: 'value' })]
+      })), i.label, tipRows(i))))
+  }
+  const upright = (svg, W, H) => {
+    const ys = ticks(Math.min(0, ...all), Math.max(0, ...all))
+    const box = { l: Math.max(...ys.map((v) => widthOf(format(v)))) + 14, r: W - 6, t: 18, b: H - 24 }
+    const y = (v) => box.b - ((v - ys[0]) / (ys.at(-1) - ys[0])) * (box.b - box.t)
+    const band = (box.r - box.l) / items.length, w = Math.min(48, (band * 0.76) / n)
+    svg.append(...ys.map((v) => [s('line', { x1: box.l, x2: box.r, y1: y(v), y2: y(v), class: v === 0 ? 'base' : 'grid' }), text(box.l - 8, y(v) + 4, format(v), { 'text-anchor': 'end', class: 'tick' })]).flat())
+    items.forEach((i, r) => {
+      const mid = box.l + band * (r + 0.5)
+      svg.append(hover(s('g', {}, s('rect', { x: box.l + band * r, y: 0, width: band, height: H, fill: 'transparent' }),
+        i.values.map((v, k) => {
+          if (!v) return null
+          const at = mid + (k - n / 2) * w
+          return [s('path', { d: column(at, Math.max(1, w - 1), y(0), y(v)), fill: series[k].color, class: 'fade' }),
+            widthOf(format(v), 12) + 4 < w && text(at + w / 2, v < 0 ? y(v) + 14 : y(v) - 5, format(v), { 'text-anchor': 'middle', class: 'value' })]
+        }),
+        text(mid, H - 6, clip(i.label, band - 6), { 'text-anchor': 'middle', class: 'tick' })), i.label, tipRows(i)))
+    })
+  }
+  const least = vertical ? 76 : items.length * (14 * n + 10) + 6
+  return h('div', {}, plot(vertical ? height : items.length * (18 * n + 14) + 6, label, vertical ? upright : across, least), legend(series.map((o) => [o.label, o.color])))
 }
 
 export function gauge({ value, label, note, color = SERIES[0] }) {
@@ -413,7 +486,7 @@ export function gauge({ value, label, note, color = SERIES[0] }) {
   const d = `M20,90A${r},${r} 0 0 1 160,90`
   return h('div', { class: 'gauge' }, s('svg', { viewBox: '0 0 180 104', role: 'img', 'aria-label': `${label}: ${value == null ? 'veri yok' : fmt.pct(value)}`, class: 'enter' },
     s('path', { d, class: 'track' }),
-    v > 0 && s('path', { d, fill: 'none', stroke: color, 'stroke-width': 14, 'stroke-linecap': 'round', 'stroke-dasharray': `${(v / 100) * len} ${len * 2}`, class: 'glow fade' }),
+    v > 0 && s('path', { d, fill: 'none', stroke: color, 'stroke-width': 14, 'stroke-dasharray': `${(v / 100) * len} ${len * 2}`, class: 'glow fade' }),
     text(90, 84, value == null ? '—' : fmt.pct(value), { 'text-anchor': 'middle', class: 'center' })), h('strong', {}, label), h('span', {}, note))
 }
 
@@ -430,7 +503,7 @@ export function bubbles({ items, xName, yName, sizeName, sizeFormat = fmt.tl, yF
     const placed = []
     const marks = [...items].sort((a, b) => b.size - a.size).map((i) => ({ ...i, cx: x(i.x), cy: y(i.y), r: 7 + 23 * Math.sqrt(i.size / big) }))
     marks.forEach((i, k) => {
-      const c = s('circle', { cx: i.cx, cy: i.cy, r: i.r, fill: SERIES[0], 'fill-opacity': 0.55, stroke: '#9dc8f7', 'stroke-width': 1.5, class: 'bubble' })
+      const c = s('circle', { cx: i.cx, cy: i.cy, r: i.r, fill: SERIES[0], 'fill-opacity': 0.55, stroke: 'var(--brand-text)', 'stroke-width': 1.5, class: 'bubble' })
       c.style.transformOrigin = `${i.cx}px ${i.cy}px`
       c.style.animationDelay = `${k * 60}ms`
       svg.append(hover(c, i.label, [[null, yName, yFormat(i.y)], [null, xName, fmt.pct(i.x)], [null, sizeName, sizeFormat(i.size)]]))
@@ -460,7 +533,7 @@ export function concentration({ points, xName, yName, label, height = 280 }) {
       s('line', { x1: x(0), y1: y(0), x2: x(100), y2: y(100), class: 'guide' }), text(x(70), y(62), 'Eşit dağılım', { class: 'tick halo' }),
       s('path', { d: `${line}L${x(100)},${y(0)}Z`, fill: `url(#${id})`, class: 'fade' }), s('path', { d: line, fill: 'none', stroke: SERIES[2], 'stroke-width': 2.5, pathLength: 1, class: 'draw glow' }))
     for (const p of points) {
-      const mark = p.x === 20 && s('circle', { cx: x(p.x), cy: y(p.y), r: 5, fill: SERIES[2], stroke: SURFACE, 'stroke-width': 2 })
+      const mark = p.x === 20 && s('circle', { cx: x(p.x), cy: y(p.y), r: 5, fill: SERIES[2], stroke: 'var(--surface)', 'stroke-width': 2 })
       if (mark) svg.append(mark, text(x(p.x) + 12, y(p.y) + 18, `İlk %20 müşterinin hacim payı ${fmt.pct(p.y)}`, { class: 'name halo' }))
       svg.append(hover(s('rect', { x: x(p.x) - (box.r - box.l) / 40, y: box.t, width: (box.r - box.l) / 20, height: box.b - box.t, fill: 'transparent' }), `İlk %${p.x} müşteri`, [[SERIES[2], yName, fmt.pct(p.y)]]))
     }

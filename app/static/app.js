@@ -1,7 +1,14 @@
-import { api, bars, button, cell, dataTable, empty, failure, grid, h, loading, metrics, notice, num, panel, pill, resultGrid, tabs, when, word } from './ui.js'
+import { api, bars, button, cell, dataTable, empty, failure, grid, h, loading, metrics, notice, num, panel, pill, resultGrid, tabs, when, word, icon } from './ui.js'
 import { report, screen } from './reports.js'
 import { bi } from './bi.js'
 import { home } from './home.js'
+import { studio as reportStudio } from './studio.js'
+import { thresholds } from './alerts.js'
+import { designer } from './designer.js'
+import { files } from './files.js'
+import { avatar, profile, settings, themePick } from './account.js'
+import { apiDocs, guide } from './docs.js'
+import { prefs } from './prefs.js'
 
 const root = document.getElementById('app')
 let me, epoch = 0
@@ -12,7 +19,7 @@ const SECTIONS = [
     ['Yönetim', [
       ['/yonetici', 'Yönetici özeti', 'catalog.read', report('yonetim')],
       ['/gelir', 'Gelir ve kârlılık', 'catalog.read', bi('gelir', { ranged: true })],
-      ['/uyarilar', 'Uyarı merkezi', 'catalog.read', bi('uyari')],
+      ['/uyarilar', 'Uyarı merkezi', 'catalog.read', () => h('div', { class: 'stack' }, can('report.write') && thresholds(), bi('uyari')())],
     ]],
     ['Aracı kurum', [
       ['/islemler', 'İşlem ve emir', 'catalog.read', report('araci')],
@@ -30,6 +37,11 @@ const SECTIONS = [
     ['Risk ve uyum', [
       ['/risk', 'Risk ve limitler', 'catalog.read', bi('risk')],
       ['/uyum', 'Uyum ve mutabakat', 'catalog.read', report('risk')],
+    ]],
+    ['Kişisel', [
+      ['/raporlarim', 'Raporlarım', 'report.write', () => reportStudio(me.username)],
+      ['/tasarim', 'Rapor tasarımcısı', 'report.write', () => designer(me.username)],
+      ['/dosyalarim', 'Veri dosyalarım', 'report.write', files],
     ]],
     ['Yapay zekâ', [
       ['/ai', 'AI Insights', 'insights.ask', insights],
@@ -55,8 +67,19 @@ const SECTIONS = [
     ]],
   ] },
 ]
+// Her bölümün menüsünde en altta durur.
+const HELP = ['Yardım', [
+  ['/kilavuz', 'Kullanım kılavuzu', 'read', () => guide(visibleSections(), link)],
+  ['/api-dokumani', 'API dokümanı', 'read', () => apiDocs(link)],
+]]
+const ACCOUNT = ['Hesap', [
+  ['/profil', 'Profil', 'read', () => profile(me)],
+  ['/ayarlar', 'Ayarlar', 'read', () => settings(visibleSections())],
+]]
 // Menüde yer almayan sayfalar; /raporlar eski bağlantılar içindir.
 const OTHERS = [
+  ...HELP[1],
+  ...ACCOUNT[1],
   ['/', 'Ana sayfa', 'read', () => home(visibleSections())],
   ['/raporlar', 'Görsel raporlar', 'catalog.read', () => screen()],
 ]
@@ -400,58 +423,127 @@ function audit() {
 
 // --- Kabuk ------------------------------------------------------------------
 
-const brand = () => h('div', { class: 'brand' }, h('img', { src: '/static/icon.svg', alt: '' }), h('span', {}, 'dinteligence', h('small', {}, 'Data Lake + BI Intelligence')))
+const brand = () => h('div', { class: 'brand' }, h('img', { src: '/static/icon.svg', alt: '' }), h('span', {}, 'Biriksin ', h('strong', {}, 'Inteligence'), h('small', {}, 'Data Lake + BI Intelligence')))
+
+const { theme } = window
+
+// Geniş ekranda menü sayfanın yanında açık kalır ve tercih saklanır; dar ekranda ve tasarımcıda üstte açılıp kapanır.
+function toggleMenu() {
+  if (innerWidth < 1056 || document.querySelector('.designer') || document.body.classList.contains('menu-open')) return document.body.classList.toggle('menu-open')
+  prefs.setNav(prefs.nav ? '' : 'open')
+}
+// Üst banttaki hesap ve uygulama panelleri; aynı anda yalnız biri açık durur.
+function flyouts(open) {
+  for (const b of document.querySelectorAll('.topbar [aria-controls]')) {
+    const on = b.getAttribute('aria-controls') === open && b.getAttribute('aria-expanded') !== 'true'
+    b.setAttribute('aria-expanded', String(on))
+    document.getElementById(b.getAttribute('aria-controls')).hidden = !on
+  }
+}
+const flyButton = (id, label, name) => h('button', { type: 'button', class: 'btn act', title: label, 'aria-label': label, 'aria-controls': id, 'aria-expanded': 'false', onclick: () => flyouts(id) }, icon(name))
+document.addEventListener('click', (e) => { if (!e.target.closest?.('.flyout, .topbar [aria-controls]')) flyouts() })
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  document.body.classList.remove('menu-open')
+  const opener = document.querySelector('.topbar [aria-expanded=true]')
+  flyouts()
+  opener?.focus()
+})
+async function logout() {
+  await api('/auth/logout', { method: 'POST' }).catch(() => {})
+  history.replaceState(null, '', '/')
+  loginPage()
+}
 
 function shell() {
   epoch++
   const page = [...SECTIONS.flatMap((s) => s.groups.flatMap(([, items]) => items)), ...OTHERS].find(([path]) => path === location.pathname)
   const sections = visibleSections()
-  const section = sections.find((s) => s.groups.some(([, items]) => items.some(([path]) => path === location.pathname))) ?? sections[0]
+  const here = ([, items]) => items.some(([path]) => path === location.pathname)
+  const active = sections.find((s) => s.groups.some(here)), section = active ?? sections[0], group = [...section.groups, HELP, ACCOUNT].find(here)
   const allowed = page && can(page[2])
-  document.title = `${page?.[1] ?? 'Bulunamadı'} · dinteligence`
+  document.title = `${page?.[1] ?? 'Bulunamadı'} · Biriksin Inteligence`
   document.body.classList.remove('menu-open')
+  const parts = () => h('nav', { class: 'switch', 'aria-label': 'Bölüm' }, sections.map((s) => link(s.groups[0][1][0][0], [icon(s.key), s.label], { 'aria-current': s === active && 'true' })),
+    me.dms_url && h('a', { href: me.dms_url, target: '_blank', rel: 'noopener', title: 'Doküman Yönetim Sistemi (Sense DMS), yeni sekmede açılır' }, icon('dys'), 'DYS'))
   root.replaceChildren(h('div', { class: 'shell' },
-    h('aside', { class: 'sidebar' }, link('/', brand(), { class: 'home', title: 'Ana sayfa' }),
-      h('nav', { class: 'switch', 'aria-label': 'Bölüm' }, sections.map((s) => link(s.groups[0][1][0][0], s.label, { 'aria-current': s === section && page?.[0] !== '/' && 'true' }))),
-      h('nav', { 'aria-label': section.label }, section.groups.map(([title, items]) => [h('div', { class: 'nav-title' }, title), items.map(([path, label]) => link(path, label, { 'aria-current': path === location.pathname && 'page' }))]))),
-    h('div', {},
-      h('div', { class: 'topbar' },
-        h('button', { type: 'button', class: 'btn compact menu', 'aria-label': 'Menü', onclick: () => document.body.classList.toggle('menu-open') }, '☰'),
-        h('h1', { class: 'grow' }, page?.[1] ?? 'Sayfa bulunamadı'),
-        h('a', { href: me.dms_url, target: '_blank', rel: 'noopener' }, 'DMS'),
-        h('span', { class: 'muted who' }, `${me.name} · ${me.roles.join(', ')}`),
-        button('Çıkış', async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); loginPage() })),
+    h('header', { class: 'topbar' },
+      h('button', { type: 'button', class: 'btn menu', 'aria-label': 'Menü', onclick: toggleMenu }, icon('menu')),
+      link('/', brand(), { class: 'home', title: 'Ana sayfa' }), parts(), h('span', { class: 'grow' }),
+      flyButton('help', 'Yardım', 'help'), flyButton('apps', 'Uygulamalar', 'apps'), link('/ayarlar', icon('/ayarlar'), { class: 'act', title: 'Ayarlar', 'aria-label': 'Ayarlar' }), flyButton('account', 'Hesap', '/profil')),
+    h('section', { class: 'flyout', id: 'help', hidden: true, 'aria-label': 'Yardım' },
+      h('h2', {}, 'Yardım'), HELP[1].map(([path, label]) => link(path, [icon(path), label]))),
+    h('section', { class: 'flyout', id: 'apps', hidden: true, 'aria-label': 'Uygulamalar' },
+      h('h2', {}, 'Uygulamalar'),
+      sections.map((s) => link(s.groups[0][1][0][0], [icon(s.key), s.label], { 'aria-current': s === active && 'true' })),
+      me.dms_url && h('a', { href: me.dms_url, target: '_blank', rel: 'noopener' }, icon('dys'), h('span', { class: 'grow' }, 'DYS (Sense DMS)'), icon('launch'))),
+    h('section', { class: 'flyout', id: 'account', hidden: true, 'aria-label': 'Hesap' },
+      h('div', { class: 'whoami' }, avatar(me.name), h('div', { class: 'grow' }, h('strong', {}, me.name), h('span', {}, me.username), h('span', {}, me.roles.join(', ')))),
+      h('label', { class: 'field' }, h('span', {}, 'Görünüm'), themePick()),
+      ACCOUNT[1].map(([path, label]) => link(path, [icon(path), label])),
+      h('button', { type: 'button', onclick: logout }, icon('logout'), 'Çıkış yap')),
+    h('nav', { class: 'rail', 'aria-label': 'Kısa menü' },
+      h('button', { type: 'button', title: 'Ana sayfa', 'aria-label': 'Ana sayfa', 'aria-current': page?.[0] === '/' && 'page', onclick: () => root.querySelector('.topbar .home').click() }, icon('home')),
+      section.groups.map(([title, items]) => h('button', { type: 'button', title, 'aria-label': `${title} ekranlarını göster`, 'aria-current': items.some(([path]) => path === location.pathname) && 'true', onclick: () => {
+        document.body.classList.add('menu-open')
+        root.querySelector(`.sidebar a[href="${items[0][0]}"]`)?.focus()
+      } }, icon(title))),
+      [...HELP[1], ...ACCOUNT[1]].map(([path, label]) => link(path, icon(path), { title: label, 'aria-label': label, 'aria-current': path === location.pathname && 'page' }))),
+    h('aside', { class: 'sidebar' }, parts(),
+      h('nav', { 'aria-label': section.label }, [...section.groups, HELP, ACCOUNT].map(([title, items]) => [h('div', { class: 'nav-title' }, title), items.map(([path, label]) => link(path, [icon(path), label], { 'aria-current': path === location.pathname && 'page' }))]))),
+    h('div', { class: 'content', onclick: () => document.body.classList.remove('menu-open') },
       h('main', { class: 'stack' },
-        me.demo && notice('Bağlanmamış Infina ürünleri için sentetik veri gösteriliyor. Bu rakamlar gerçek değildir.', 'warn'),
+        page && !['/', '/tasarim'].includes(page[0]) && h('nav', { class: 'crumb', 'aria-label': 'Sayfa yolu' }, link('/', 'Ana sayfa'), active && ['/', link(section.groups[0][1][0][0], section.label)], '/', h('span', {}, group?.[0] ?? page[1])),
+        h('h1', {}, page?.[1] ?? 'Sayfa bulunamadı'),
         h('div', { id: 'feedback', 'aria-live': 'polite' }),
         allowed ? page[3]() : h('section', { class: 'panel' }, empty(page ? 'Bu sayfa için yetkiniz yok' : 'Sayfa bulunamadı', '', link('/', 'Ana sayfaya dön')))))))
 }
 
+// Giriş ekranı Sense DMS'inkiyle aynı düzendedir.
+
 function loginPage(message) {
   epoch++
   me = null
-  document.title = 'Oturum aç · dinteligence'
+  document.title = 'Giriş yap · Biriksin Inteligence'
+  document.body.classList.remove('menu-open')
   const error = h('div', { 'aria-live': 'assertive' }, message && notice(message))
   const input = (name, label, props) => h('label', { class: 'field' }, h('span', {}, label), h('input', { class: 'input', name, ...props }))
-  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Oturum aç')
-  const form = h('form', { class: 'panel', onsubmit: async (e) => {
+  const username = input('username', 'Kullanıcı adı', { required: true, autocomplete: 'username', autocapitalize: 'none', placeholder: 'Kullanıcı adınızı girin' })
+  const password = input('password', 'Şifre', { required: true, type: 'password', autocomplete: 'current-password', placeholder: 'Şifrenizi girin' })
+  const secret = password.querySelector('input')
+  const eye = h('button', { type: 'button', class: 'eye', 'aria-label': 'Şifreyi göster', 'aria-pressed': 'false', onclick: () => {
+    const shown = secret.type === 'password'
+    secret.type = shown ? 'text' : 'password'
+    eye.setAttribute('aria-pressed', String(shown))
+  } }, icon('view'))
+  const go = h('button', { class: 'btn primary', type: 'submit' }, 'Giriş Yap', icon('arrow'))
+  const form = h('form', { onsubmit: async (e) => {
     e.preventDefault()
     if (go.disabled) return
     go.disabled = true
     go.setAttribute('aria-busy', 'true')
     try {
       me = await api('/auth/login', { method: 'POST', body: Object.fromEntries([...new FormData(form)].filter(([, v]) => v)) })
+      const start = visibleSections().flatMap((s) => s.groups).flatMap(([, items]) => items).find(([path]) => path === prefs.start)
+      if (start && location.pathname === '/') history.replaceState(null, '', start[0])
       shell()
     } catch (err) { error.replaceChildren(notice(err.message, 'bad')) }
     go.disabled = false
     go.removeAttribute('aria-busy')
-  } }, brand(), h('p', { class: 'muted' }, 'DMS hesabınızla oturum açın.'), error,
-    input('username', 'Kullanıcı adı', { required: true, autocomplete: 'username' }),
-    input('password', 'Parola', { required: true, type: 'password', autocomplete: 'current-password' }),
-    input('code', 'Doğrulama kodu (varsa)', { inputmode: 'numeric', autocomplete: 'one-time-code' }), go)
-  root.replaceChildren(h('main', { class: 'login' }, form))
+  } }, h('h1', {}, 'Tekrar hoş geldiniz'), h('p', { class: 'sub' }, 'Devam etmek için DMS hesabınızla giriş yapın.'), error,
+    username, h('div', { class: 'secret' }, password, eye),
+    input('code', 'Doğrulama kodu (varsa)', { inputmode: 'numeric', autocomplete: 'one-time-code', placeholder: 'İki adımlı doğrulama kodu' }), go,
+    h('p', { class: 'help' }, 'Hesabınız yok mu? Sistem yöneticinizle iletişime geçin.'))
+  const page = h('div', { class: 'login' },
+    h('aside', { class: 'login-brand' }, brand(),
+      h('div', { class: 'pitch' }, h('h2', {}, 'Tüm verileriniz, tek ekranda.'),
+        h('p', {}, 'Veri gölü, raporlama ve yapay zekâ destekli analizlerinizi tek bir platformdan yönetin.'),
+        h('ul', {}, ['Yönetim, aracı kurum ve fon raporları', 'Sürükle-bırak rapor tasarımcısı', 'Veri kataloğu, kalite ve denetim'].map((x) => h('li', {}, x)))),
+      h('div', { class: 'copy' }, `© ${new Date().getFullYear()} Biriksin Inteligence`)),
+    h('main', {}, h('button', { type: 'button', class: 'theme', 'aria-label': 'Açık / koyu tema', onclick: () => theme.set(theme.dark ? 'light' : 'dark') }, icon('theme')), form))
+  root.replaceChildren(page)
+  username.querySelector('input').focus()
 }
-
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a[data-nav]')
   if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return
@@ -463,8 +555,11 @@ document.addEventListener('click', (e) => {
 addEventListener('popstate', () => me && shell())
 addEventListener('lake:logout', () => me && loginPage('Oturumunuz sona erdi.'))
 
+// Grafikler yazı genişliğini ölçer; yazı tipi en çok 3 sn beklenir, gelmezse yedek tiple çizilir.
+const fonts = Promise.race([Promise.allSettled([300, 400, 600].map((w) => document.fonts.load(`${w} 14px "IBM Plex Sans"`, 'ağıŞ₺'))), new Promise((r) => setTimeout(r, 3000))])
 try {
   me = await api('/me')
+  await fonts
   shell()
 } catch (e) {
   loginPage(e.status === 401 ? '' : e.message)

@@ -16,7 +16,7 @@ from . import dms
 COOKIE = "lake_session"
 SESSION_SECONDS = 8 * 3600
 
-READER = {"read", "catalog.read", "query.execute", "insights.ask"}
+READER = {"read", "catalog.read", "query.execute", "insights.ask", "report.write"}
 ROLES: dict[str, tuple[str, set[str]]] = {
     "admin": (
         "DataLake Admin",

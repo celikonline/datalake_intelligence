@@ -1,7 +1,7 @@
 // BI ekranları: /api/v1/bi/<ekran>. Veri şimdilik sentetiktir (app/bi.py).
 import { grid, h, num, pill, word } from './ui.js'
 import { bubbles, donut, fmt, fullLabel, gauge, hbars, heatmap, sankey, SERIES, STATUS, timeChart } from './charts.js'
-import { ASSETS, card, change, CHANNELS, colorOf, findings, kpi, LEVELS, pivot, screen, sum, table, top, uniq } from './reports.js'
+import { ASSETS, card, change, CHANNELS, colorOf, expand, findings, heroChart, kpi, LEVELS, pivot, screen, sum, table, top, uniq } from './reports.js'
 
 const LINES = ['Fon yönetim ücreti', 'Aracılık komisyonu', 'Kredi faiz geliri', 'Kurumsal finansman', 'Saklama ve diğer']
 const STATES = [['NORMAL', STATUS.good], ['UYARI', STATUS.warning], ['ASIM', STATUS.critical]]
@@ -12,7 +12,7 @@ const customer = (no) => (no ? h('a', { href: `/musteri-360?k=${no}`, 'data-nav'
 
 /** Grafiği olmayan, doğrudan liste gösteren kart. */
 const list = (size, title, text, columns, rows, ...before) => h('section', { class: `card ${size}` },
-  h('header', {}, h('div', {}, h('h3', {}, title), h('p', {}, text))), before, h('div', { class: 'card-table' }, grid(columns, rows, title)))
+  h('header', {}, h('div', {}, h('h3', {}, title), h('p', {}, text)), expand(title)), before, h('div', { class: 'card-table' }, grid(columns, rows, title)))
 
 /** Kullanım oranı çubuğu: 85 üzeri sarı, 100 üzeri kırmızı. */
 function usage(value) {
@@ -101,7 +101,7 @@ const VIEWS = {
     const beat = months.filter((m) => m.return_pct > m.benchmark_pct).length, big = h('b', {}, fmt.tl(k.aum))
     return [
       h('section', { class: 'card hero' }, h('div', {}, h('span', {}, `${k.fund_code} · ${k.fund_name}`), big, change(k.aum, k.aum_prev, { ref: 'dönem başına göre' }), h('p', {}, 'Pay fiyatı ', h('strong', {}, num(k.nav)), ' · yönetim ücreti ', h('strong', {}, fmt.pct(k.fee_pct)))),
-        timeChart({ xs: idx.map((r) => r.period), series: [{ label: k.fund_name, color: SERIES[0], values: idx.map((r) => r.fund_index) }, { label: 'Karşılaştırma ölçütü', color: SERIES[1], values: idx.map((r) => r.benchmark_index) }], format: fmt.num, axis: fmt.int, height: 230, label: 'Fon ve karşılaştırma ölçütü, dönem başı 100' })),
+        heroChart('Fon ve karşılaştırma ölçütü', timeChart({ xs: idx.map((r) => r.period), series: [{ label: k.fund_name, color: SERIES[0], values: idx.map((r) => r.fund_index) }, { label: 'Karşılaştırma ölçütü', color: SERIES[1], values: idx.map((r) => r.benchmark_index) }], format: fmt.num, axis: fmt.int, height: 230, label: 'Fon ve karşılaştırma ölçütü, dönem başı 100' }))),
       h('div', { class: 'kpis' },
         kpi('Dönem getirisi', k.return_pct, fmt.delta, note(`ölçüte göre ${fmt.signed(edge)} puan`, edge >= 0 ? 'good' : 'bad')),
         kpi('Yıllık oynaklık', k.volatility_pct, fmt.pct, note(`en büyük düşüş ${fmt.pct(Math.abs(k.max_drawdown_pct))}`)),
@@ -167,7 +167,7 @@ const VIEWS = {
         kpi('Yüksek önemli', k.high, fmt.int, note('15 gün içinde kapatılmalı', k.high ? 'bad' : 'good')),
         kpi('Süresi aşan', k.late, fmt.int, note('hedef süre: 15 / 45 / 90 gün', k.late ? 'bad' : 'good')),
         kpi('Ortalama yaş (gün)', k.age, fmt.num, note('açık uyarılar'))),
-      h('section', { class: 'card full' }, h('header', {}, h('div', {}, h('h3', {}, 'Uyarı listesi'), h('p', {}, 'Önem ve yaşa göre sıralı')), chips), box),
+      h('section', { class: 'card full' }, h('header', {}, h('div', {}, h('h3', {}, 'Uyarı listesi'), h('p', {}, 'Önem ve yaşa göre sıralı')), h('div', { class: 'card-tools' }, chips, expand('Uyarı listesi'))), box),
       card('third', 'Ekip yükü', 'Açık uyarı sayısı', d.ekip, () => hbars({ items: teams, format: fmt.int, unit: 'Uyarı', label: 'Ekibe göre açık uyarı' })),
       card('third', 'Kaynak ve önem', 'Açık uyarı sayısı', d.matris, () => heatmap({ rows: kinds, cols: LEVELS.map(([l]) => word(l)), value: (r, c) => at.get(`${kinds[r]}|${LEVELS[c][0]}`) ?? 0, cell: 46, unit: 'Uyarı', label: 'Kaynak ve öneme göre uyarı' })),
       findings([
